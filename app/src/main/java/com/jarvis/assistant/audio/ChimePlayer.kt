@@ -13,39 +13,45 @@ object ChimePlayer {
 
     private const val SAMPLE_RATE = 24_000
 
-    fun playConnectChime() {
+    fun playConnectChime(onFinished: (() -> Unit)? = null) {
         Thread({
-            val firstTone = renderTone(freqHz = 587.33, durationMs = 70, gain = 0.14)
-            val gap = ByteArray((SAMPLE_RATE * 0.025).toInt() * 2)
-            val secondTone = renderTone(freqHz = 880.0, durationMs = 95, gain = 0.14)
-            val pcm = firstTone + gap + secondTone
+            try {
+                val firstTone = renderTone(freqHz = 587.33, durationMs = 70, gain = 0.14)
+                val gap = ByteArray((SAMPLE_RATE * 0.025).toInt() * 2)
+                val secondTone = renderTone(freqHz = 880.0, durationMs = 95, gain = 0.14)
+                val pcm = firstTone + gap + secondTone
 
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-
-            val format = AudioFormat.Builder()
-                .setSampleRate(SAMPLE_RATE)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .build()
-
-            val track = runCatching {
-                AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(pcm.size)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
-            }.getOrNull() ?: return@Thread
 
-            runCatching {
-                track.write(pcm, 0, pcm.size)
-                track.play()
-                Thread.sleep(230)
-                track.stop()
-                track.release()
+                val format = AudioFormat.Builder()
+                    .setSampleRate(SAMPLE_RATE)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+
+                val track = runCatching {
+                    AudioTrack.Builder()
+                        .setAudioAttributes(attrs)
+                        .setAudioFormat(format)
+                        .setBufferSizeInBytes(pcm.size)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build()
+                }.getOrNull()
+
+                if (track != null) {
+                    runCatching {
+                        track.write(pcm, 0, pcm.size)
+                        track.play()
+                        Thread.sleep(245)
+                        track.stop()
+                        track.release()
+                    }
+                }
+            } finally {
+                onFinished?.invoke()
             }
         }, "JarvisChime").start()
     }

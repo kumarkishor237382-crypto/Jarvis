@@ -1,13 +1,14 @@
 package com.jarvis.assistant.ui.orb
 
 /**
- * Visual and session states driving the 3D Fibonacci orb.
+ * Visual and session states driving the holographic Jarvis orb.
  */
 enum class OrbState {
     STANDBY,
     LISTENING,
     THINKING,
-    SPEAKING;
+    SPEAKING,
+    ERROR;
 
     fun statusLabel(): String = name.lowercase()
 }

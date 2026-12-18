@@ -79,8 +79,8 @@ fun MonochromeSwitch(
         modifier = Modifier
             .width(42.dp)
             .height(22.dp)
-            .border(onePx, if (checked) palette.primary else palette.secondary)
-            .background(if (checked) palette.primary else palette.background)
+            .border(onePx, if (checked) palette.accentCyan else palette.secondary)
+            .background(if (checked) palette.accentCyan else palette.background)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null

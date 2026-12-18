@@ -40,11 +40,20 @@ class JarvisPreferences(context: Context) {
     private val _voiceFlow = MutableStateFlow(getVoice())
     val voiceFlow: StateFlow<String> = _voiceFlow.asStateFlow()
 
+    private val _modelFlow = MutableStateFlow(getModel())
+    val modelFlow: StateFlow<String> = _modelFlow.asStateFlow()
+
     private val _wakeWordEnabledFlow = MutableStateFlow(isWakeWordEnabled())
     val wakeWordEnabledFlow: StateFlow<Boolean> = _wakeWordEnabledFlow.asStateFlow()
 
     private val _isDarkThemeFlow = MutableStateFlow(isDarkTheme())
     val isDarkThemeFlow: StateFlow<Boolean> = _isDarkThemeFlow.asStateFlow()
+
+    private val _userNameFlow = MutableStateFlow(getUserName())
+    val userNameFlow: StateFlow<String> = _userNameFlow.asStateFlow()
+
+    private val _languageFlow = MutableStateFlow(getLanguage())
+    val languageFlow: StateFlow<String> = _languageFlow.asStateFlow()
 
     fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
 
@@ -78,6 +87,22 @@ class JarvisPreferences(context: Context) {
         _voiceFlow.value = voiceName
     }
 
+    fun getModel(): String {
+        val saved = prefs.getString(KEY_MODEL, JarvisConstants.DEFAULT_MODEL)
+        return if (saved != null && saved in JarvisConstants.LIVE_MODELS) {
+            saved
+        } else {
+            JarvisConstants.DEFAULT_MODEL
+        }
+    }
+
+    fun setModel(modelName: String) {
+        val normalized = JarvisConstants.normalizeModel(modelName)
+        if (normalized !in JarvisConstants.LIVE_MODELS) return
+        prefs.edit().putString(KEY_MODEL, normalized).apply()
+        _modelFlow.value = normalized
+    }
+
     fun isWakeWordEnabled(): Boolean = prefs.getBoolean(KEY_WAKE_WORD, true)
 
     fun setWakeWordEnabled(enabled: Boolean) {
@@ -94,7 +119,19 @@ class JarvisPreferences(context: Context) {
 
     fun getUserName(): String = prefs.getString(KEY_USER_NAME, "")?.trim().orEmpty()
 
+    fun setUserName(name: String) {
+        val cleaned = name.trim().take(48)
+        prefs.edit().putString(KEY_USER_NAME, cleaned).apply()
+        _userNameFlow.value = cleaned
+    }
+
     fun getLanguage(): String = prefs.getString(KEY_LANGUAGE, "auto")?.trim().orEmpty().ifBlank { "auto" }
+
+    fun setLanguage(language: String) {
+        val cleaned = language.trim().ifBlank { "auto" }.take(32)
+        prefs.edit().putString(KEY_LANGUAGE, cleaned).apply()
+        _languageFlow.value = cleaned
+    }
 
     fun hasShownBatteryPrompt(): Boolean = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
 
@@ -121,6 +158,7 @@ class JarvisPreferences(context: Context) {
         private const val SETTINGS_PREFS_NAME = "jarvis_settings"
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_VOICE = "selected_voice"
+        private const val KEY_MODEL = "selected_live_model"
         private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_USER_NAME = "user_name"

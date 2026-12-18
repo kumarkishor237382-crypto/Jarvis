@@ -105,7 +105,7 @@ fun VoicePickerScreen(
                             Text(
                                 text = "selected",
                                 style = JarvisTypography.statusMono,
-                                color = palette.secondary
+                                color = palette.accentCyan
                             )
                         }
                     }
@@ -113,7 +113,7 @@ fun VoicePickerScreen(
                     Text(
                         text = if (isPlaying) "stop" else "play",
                         style = JarvisTypography.statusMono,
-                        color = palette.primary,
+                        color = if (isPlaying) palette.accentGold else palette.accentCyan,
                         modifier = Modifier
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },

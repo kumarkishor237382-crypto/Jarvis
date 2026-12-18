@@ -54,7 +54,11 @@ fun HomeScreen(
     var debugAudio by remember { mutableFloatStateOf(0.4f) }
     var pulseEnabled by remember { mutableStateOf(true) }
 
-    val effectiveState = debugState ?: orbState
+    val effectiveState = when {
+        debugState != null -> debugState!!
+        !transientError.isNullOrBlank() -> OrbState.ERROR
+        else -> orbState
+    }
     val effectiveAudio = if (debugState != null) debugAudio else audioLevel
 
     val statusText = when {
@@ -62,6 +66,14 @@ fun HomeScreen(
         debugState != null -> effectiveState.statusLabel()
         !hasApiKey -> "add your api key in settings"
         else -> effectiveState.statusLabel()
+    }
+
+    val statusColor = when {
+        !transientError.isNullOrBlank() -> palette.accentAlert
+        !hasApiKey -> palette.accentGold
+        effectiveState == OrbState.THINKING -> palette.accentGold
+        effectiveState == OrbState.LISTENING || effectiveState == OrbState.SPEAKING -> palette.accentCyan
+        else -> palette.secondary
     }
 
     Box(
@@ -102,11 +114,7 @@ fun HomeScreen(
             Text(
                 text = statusText,
                 style = JarvisTypography.statusMono,
-                color = if (!transientError.isNullOrBlank() || !hasApiKey) {
-                    palette.primary
-                } else {
-                    palette.secondary
-                },
+                color = statusColor,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .combinedClickable(
@@ -141,7 +149,7 @@ fun HomeScreen(
                         Text(
                             text = stateOption.statusLabel(),
                             style = JarvisTypography.statusMono,
-                            color = if (selected) palette.primary else palette.secondary,
+                            color = if (selected) palette.accentCyan else palette.secondary,
                             modifier = Modifier
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
@@ -164,8 +172,8 @@ fun HomeScreen(
                         value = debugAudio,
                         onValueChange = { debugAudio = it },
                         colors = SliderDefaults.colors(
-                            thumbColor = palette.primary,
-                            activeTrackColor = palette.primary,
+                            thumbColor = palette.accentCyan,
+                            activeTrackColor = palette.accentCyan,
                             inactiveTrackColor = palette.divider
                         ),
                         modifier = Modifier.weight(1f)
@@ -173,7 +181,7 @@ fun HomeScreen(
                     Text(
                         text = if (pulseEnabled) "pulse:on" else "pulse:off",
                         style = JarvisTypography.statusMono,
-                        color = palette.primary,
+                        color = palette.accentCyan,
                         modifier = Modifier
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },

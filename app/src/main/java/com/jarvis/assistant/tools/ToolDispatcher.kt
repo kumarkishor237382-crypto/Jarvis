@@ -1,9 +1,11 @@
 package com.jarvis.assistant.tools
 
 import android.content.Context
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.data.memory.MemoryRepository
 import java.util.ArrayDeque
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ToolDispatcher(
     context: Context,
     private val prefs: JarvisPreferences,
+    private val memoryRepository: MemoryRepository,
     private val onVoiceSwitched: (String) -> Unit
 ) {
 
@@ -142,6 +145,13 @@ class ToolDispatcher(
                 userConfirmed = args.bool("user_confirmed", false)
             )
             "set_voice" -> handleSetVoice(args.str("name"))
+            "save_memory" -> handleSaveMemory(
+                category = args.str("category", "fact"),
+                key = args.str("key"),
+                content = args.str("content"),
+                importance = args.int("importance", 2)
+            )
+            "search_memory" -> handleSearchMemory(args.str("query"))
             "task_done" -> {
                 val summary = args.str("summary")
                 resetTaskState()
@@ -168,6 +178,45 @@ class ToolDispatcher(
             addProperty("ok", true)
             addProperty("voice", matched)
             addProperty("message", "Voice switched to $matched.")
+        }
+    }
+
+    private fun handleSaveMemory(
+        category: String,
+        key: String,
+        content: String,
+        importance: Int
+    ): JsonObject {
+        if (content.isBlank()) {
+            return fail("invalid_arg", "content is required to save memory.")
+        }
+        val saved = memoryRepository.saveMemory(
+            category = category,
+            key = key,
+            content = content,
+            importance = importance
+        )
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("key", saved.memoryKey)
+            addProperty("category", saved.category)
+        }
+    }
+
+    private fun handleSearchMemory(query: String): JsonObject {
+        val matches = memoryRepository.searchMemory(query)
+        val arr = JsonArray()
+        for (item in matches) {
+            arr.add(JsonObject().apply {
+                addProperty("category", item.category)
+                addProperty("key", item.memoryKey)
+                addProperty("content", item.content)
+            })
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", matches.size)
+            add("memories", arr)
         }
     }
 

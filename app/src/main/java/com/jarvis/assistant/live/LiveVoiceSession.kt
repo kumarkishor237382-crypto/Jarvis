@@ -8,6 +8,7 @@ import com.jarvis.assistant.audio.ChimePlayer
 import com.jarvis.assistant.audio.MicRecorder
 import com.jarvis.assistant.audio.PcmPlayer
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.data.memory.MemoryRepository
 import com.jarvis.assistant.tools.ToolDispatcher
 import com.jarvis.assistant.ui.orb.OrbState
 import kotlinx.coroutines.CoroutineScope
@@ -17,15 +18,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Manages one live Gemini voice conversation, audio routing, tool loop, 10s silence timeout,
+ * Manages one live Gemini voice conversation, parallel WebSocket connect, post-chime
+ * pre-setup ring buffer (~600 ms), audio routing, tool loop, 10s silence timeout,
  * voice-switch reconnection, and up to 2 transient reconnect retries.
  */
 class LiveVoiceSession(
     private val context: Context,
     private val prefs: JarvisPreferences,
+    private val memoryRepository: MemoryRepository,
     private val toolDispatcher: ToolDispatcher,
     private val onStateChanged: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
@@ -44,12 +48,14 @@ class LiveVoiceSession(
             }
         },
         onPlaybackStateChanged = { playing ->
-            if (playing) {
-                markActivity()
-                updateState(OrbState.SPEAKING)
-            } else if (currentState == OrbState.SPEAKING && !toolRunning.get()) {
-                markActivity()
-                updateState(OrbState.LISTENING)
+            if (active.get()) {
+                if (playing) {
+                    markActivity()
+                    updateState(OrbState.SPEAKING)
+                } else if (currentState == OrbState.SPEAKING && !toolRunning.get()) {
+                    markActivity()
+                    updateState(OrbState.LISTENING)
+                }
             }
         }
     )
@@ -57,6 +63,10 @@ class LiveVoiceSession(
     private val active = AtomicBoolean(false)
     private val toolRunning = AtomicBoolean(false)
     private val pendingVoiceReconnect = AtomicBoolean(false)
+    private val chimeFinished = AtomicBoolean(false)
+
+    private val audioLock = Any()
+    private val preSetupBuffer = ArrayDeque<ByteArray>(PRE_SETUP_BUFFER_CHUNKS)
 
     @Volatile
     private var currentState: OrbState = OrbState.LISTENING
@@ -69,6 +79,7 @@ class LiveVoiceSession(
 
     private var client: GeminiLiveClient? = null
     private var silenceWatchJob: Job? = null
+    private var voiceReconnectJob: Job? = null
 
     fun start() {
         if (!active.compareAndSet(false, true)) return
@@ -80,24 +91,37 @@ class LiveVoiceSession(
         }
 
         toolDispatcher.resetTaskState()
-        audioRouter.acquire()
-        ChimePlayer.playConnectChime()
-        pcmPlayer.start()
+        chimeFinished.set(false)
+        synchronized(audioLock) {
+            preSetupBuffer.clear()
+        }
+
         updateState(OrbState.LISTENING)
         markActivity()
 
+        // Connect WebSocket immediately in parallel with audio setup and connect chime.
+        connectSocket(apiKey)
+
+        audioRouter.acquire()
+        ChimePlayer.playConnectChime {
+            chimeFinished.set(true)
+        }
+        pcmPlayer.start()
+
         val micStarted = micRecorder.start(
             onChunk = { pcm ->
-                if (active.get() && setupCompleted) {
-                    client?.sendAudioChunk(pcm)
+                if (active.get() && chimeFinished.get()) {
+                    handleCapturedMicChunk(pcm)
                 }
             },
             onLevel = { level ->
-                if (level > SPEECH_ACTIVITY_THRESHOLD) {
-                    markActivity()
-                }
-                if (currentState == OrbState.LISTENING) {
-                    onAudioLevel(level)
+                if (chimeFinished.get()) {
+                    if (level > SPEECH_ACTIVITY_THRESHOLD) {
+                        markActivity()
+                    }
+                    if (currentState == OrbState.LISTENING) {
+                        onAudioLevel(level)
+                    }
                 }
             },
             onError = { err ->
@@ -111,7 +135,6 @@ class LiveVoiceSession(
             return
         }
 
-        connectSocket(apiKey)
         startSilenceWatchdog()
     }
 
@@ -124,25 +147,68 @@ class LiveVoiceSession(
         pendingVoiceReconnect.set(true)
     }
 
+    private fun handleCapturedMicChunk(pcm: ByteArray) {
+        val activeClient: GeminiLiveClient?
+        synchronized(audioLock) {
+            if (!setupCompleted) {
+                if (preSetupBuffer.size >= PRE_SETUP_BUFFER_CHUNKS) {
+                    preSetupBuffer.removeFirst()
+                }
+                preSetupBuffer.addLast(pcm)
+                return
+            }
+            activeClient = client
+        }
+        activeClient?.sendAudioChunk(pcm)
+    }
+
+    private fun flushPreSetupBuffer(targetClient: GeminiLiveClient) {
+        val drained: List<ByteArray>
+        synchronized(audioLock) {
+            setupCompleted = true
+            drained = if (preSetupBuffer.isEmpty()) {
+                emptyList()
+            } else {
+                ArrayList<ByteArray>(preSetupBuffer.size).apply {
+                    while (preSetupBuffer.isNotEmpty()) {
+                        add(preSetupBuffer.removeFirst())
+                    }
+                }
+            }
+        }
+        for (chunk in drained) {
+            if (!active.get()) break
+            targetClient.sendAudioChunk(chunk)
+        }
+    }
+
     private fun connectSocket(apiKey: String) {
         if (!active.get()) return
-        setupCompleted = false
+        synchronized(audioLock) {
+            setupCompleted = false
+        }
         val newClient = GeminiLiveClient()
         client = newClient
 
+        val selectedVoice = prefs.getVoice()
+        val selectedModel = prefs.getModel()
         val prompt = PromptBuilder.build(
             userName = prefs.getUserName(),
-            language = prefs.getLanguage()
+            language = prefs.getLanguage(),
+            voiceName = selectedVoice,
+            memories = memoryRepository.getCachedTopMemories()
         )
 
         newClient.connect(
             apiKey = apiKey,
-            voiceName = prefs.getVoice(),
+            model = selectedModel,
+            voiceName = selectedVoice,
             systemInstruction = prompt,
             includeTools = true,
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
-                    setupCompleted = true
+                    if (!active.get() || client !== newClient) return
+                    flushPreSetupBuffer(newClient)
                     reconnectCount = 0
                     markActivity()
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
@@ -151,12 +217,13 @@ class LiveVoiceSession(
                 }
 
                 override fun onAudioChunk(pcmBytes: ByteArray) {
-                    if (!active.get()) return
+                    if (!active.get() || client !== newClient) return
                     markActivity()
                     pcmPlayer.enqueue(pcmBytes)
                 }
 
                 override fun onInterrupted() {
+                    if (!active.get() || client !== newClient) return
                     markActivity()
                     pcmPlayer.interrupt()
                     if (pendingVoiceReconnect.getAndSet(false)) {
@@ -169,9 +236,11 @@ class LiveVoiceSession(
                 }
 
                 override fun onTurnComplete() {
+                    if (!active.get() || client !== newClient) return
                     markActivity()
                     if (pendingVoiceReconnect.getAndSet(false)) {
-                        scope.launch {
+                        voiceReconnectJob?.cancel()
+                        voiceReconnectJob = scope.launch {
                             pcmPlayer.awaitDrain(6_000L)
                             if (active.get()) reconnectQuietly()
                         }
@@ -183,15 +252,16 @@ class LiveVoiceSession(
                 }
 
                 override fun onToolCalls(calls: List<GeminiLiveClient.FunctionCallItem>) {
-                    handleToolCalls(calls)
+                    if (!active.get() || client !== newClient) return
+                    handleToolCalls(calls, newClient)
                 }
 
                 override fun onGoAway() {
-                    if (active.get()) reconnectQuietly()
+                    if (active.get() && client === newClient) reconnectQuietly()
                 }
 
                 override fun onClosed(code: Int, reason: String) {
-                    if (!active.get()) return
+                    if (!active.get() || client !== newClient) return
                     if (code != 1000 && code != 1001) {
                         val note = if (reason.isNotBlank()) "ws $code ${reason.take(20)}" else "ws $code"
                         onError(note.lowercase())
@@ -200,14 +270,15 @@ class LiveVoiceSession(
                 }
 
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
-                    if (!active.get()) return
+                    if (!active.get() || client !== newClient) return
                     if (isTransient && reconnectCount < MAX_RECONNECTS) {
                         reconnectCount++
                         scope.launch {
                             delay(350L)
-                            if (active.get()) reconnectQuietly()
+                            if (active.get() && client === newClient) reconnectQuietly()
                         }
                     } else {
+                        updateState(OrbState.ERROR)
                         onError(errorSummary)
                         stopInternal(notify = true)
                     }
@@ -216,7 +287,10 @@ class LiveVoiceSession(
         )
     }
 
-    private fun handleToolCalls(calls: List<GeminiLiveClient.FunctionCallItem>) {
+    private fun handleToolCalls(
+        calls: List<GeminiLiveClient.FunctionCallItem>,
+        targetClient: GeminiLiveClient
+    ) {
         scope.launch {
             toolRunning.set(true)
             markActivity()
@@ -242,8 +316,8 @@ class LiveVoiceSession(
                 }
             }
 
-            if (active.get() && responses.isNotEmpty()) {
-                client?.sendToolResponses(responses)
+            if (active.get() && client === targetClient && responses.isNotEmpty()) {
+                targetClient.sendToolResponses(responses)
                 if (!pcmPlayer.isPlaying()) {
                     updateState(OrbState.LISTENING)
                 }
@@ -253,8 +327,12 @@ class LiveVoiceSession(
 
     private fun reconnectQuietly() {
         val apiKey = prefs.getApiKey() ?: return
-        client?.close(1000, "reconnect")
+        val old = client
         client = null
+        synchronized(audioLock) {
+            setupCompleted = false
+        }
+        old?.close(1000, "reconnect")
         if (active.get()) {
             connectSocket(apiKey)
         }
@@ -279,8 +357,15 @@ class LiveVoiceSession(
         if (!active.getAndSet(false)) return
         silenceWatchJob?.cancel()
         silenceWatchJob = null
-        runCatching { client?.close(1000, "session_end") }
+        voiceReconnectJob?.cancel()
+        voiceReconnectJob = null
+        synchronized(audioLock) {
+            setupCompleted = false
+            preSetupBuffer.clear()
+        }
+        val oldClient = client
         client = null
+        runCatching { oldClient?.close(1000, "session_end") }
         micRecorder.stop()
         pcmPlayer.stop()
         audioRouter.release()
@@ -304,5 +389,6 @@ class LiveVoiceSession(
         private const val SILENCE_TIMEOUT_MS = 10_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.06f
         private const val MAX_RECONNECTS = 2
+        private const val PRE_SETUP_BUFFER_CHUNKS = 30 // ~600 ms @ 20 ms/chunk
     }
 }

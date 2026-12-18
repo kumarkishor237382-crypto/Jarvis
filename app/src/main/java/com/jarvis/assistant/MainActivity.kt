@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
@@ -85,7 +86,10 @@ class MainActivity : ComponentActivity() {
             val audioLevel by controller.audioLevel.collectAsState()
             val hasApiKey by controller.prefs.hasApiKeyFlow.collectAsState()
             val maskedKey by controller.prefs.maskedApiKeyFlow.collectAsState()
+            val selectedModel by controller.prefs.modelFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
+            val userName by controller.prefs.userNameFlow.collectAsState()
+            val language by controller.prefs.languageFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
             val transientError by controller.transientError.collectAsState()
 
@@ -121,12 +125,26 @@ class MainActivity : ComponentActivity() {
 
                             Route.SETTINGS -> SettingsScreen(
                                 maskedApiKey = maskedKey,
+                                selectedModel = selectedModel,
                                 selectedVoice = selectedVoice,
+                                userName = userName,
+                                language = language,
                                 wakeWordEnabled = wakeWordEnabled,
                                 isDarkTheme = isDark,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
+                                onCycleModel = {
+                                    val models = JarvisConstants.LIVE_MODELS
+                                    val nextIdx = (models.indexOf(selectedModel) + 1) % models.size
+                                    controller.prefs.setModel(models[nextIdx])
+                                },
                                 onOpenVoicePicker = { route = Route.VOICE_PICKER },
+                                onSaveUserName = { name -> controller.prefs.setUserName(name) },
+                                onCycleLanguage = {
+                                    val langs = listOf("auto", "english", "hinglish", "hindi")
+                                    val nextIdx = (langs.indexOf(language.lowercase()) + 1) % langs.size
+                                    controller.prefs.setLanguage(langs[nextIdx])
+                                },
                                 onToggleWakeWord = { enabled ->
                                     controller.prefs.setWakeWordEnabled(enabled)
                                     controller.syncWakeWordServiceState()
@@ -141,6 +159,7 @@ class MainActivity : ComponentActivity() {
 
                             Route.API_KEY -> ApiKeyEntryView(
                                 initialKey = controller.prefs.getApiKey().orEmpty(),
+                                selectedModel = selectedModel,
                                 onSave = { key ->
                                     controller.prefs.setApiKey(key)
                                     route = Route.SETTINGS

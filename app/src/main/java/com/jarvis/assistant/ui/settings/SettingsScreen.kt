@@ -1,9 +1,11 @@
 package com.jarvis.assistant.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -21,27 +26,37 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.service.JarvisAccessibilityService
 import com.jarvis.assistant.ui.theme.JarvisTypography
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 
 /**
- * Full-screen left-aligned monochrome settings with exactly 5 rows separated by 1 px hairlines.
+ * Full-screen high-contrast settings with hairline rows, model toggle, voice picker, and profile controls.
  */
 @Composable
 fun SettingsScreen(
     maskedApiKey: String,
+    selectedModel: String,
     selectedVoice: String,
+    userName: String,
+    language: String,
     wakeWordEnabled: Boolean,
     isDarkTheme: Boolean,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
+    onCycleModel: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onSaveUserName: (String) -> Unit,
+    onCycleLanguage: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onOpenPhoneControlExplainer: () -> Unit
@@ -53,6 +68,8 @@ fun SettingsScreen(
     var accessibilityOn by remember {
         mutableStateOf(JarvisAccessibilityService.isEnabled(context))
     }
+    var editingName by remember { mutableStateOf(false) }
+    var draftName by remember(userName) { mutableStateOf(userName) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -64,74 +81,128 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background)
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 12.dp)
     ) {
-        SettingsTopBar(title = "settings", backLabel = "done", onBack = onBack)
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        HairlineDivider()
-
-        // Row 1 - api key
-        SettingsActionRow(
-            label = "api key",
-            value = maskedApiKey,
-            onClick = onOpenApiKey
-        )
-        HairlineDivider()
-
-        // Row 2 - voice
-        SettingsActionRow(
-            label = "voice",
-            value = selectedVoice.lowercase(),
-            onClick = onOpenVoicePicker
-        )
-        HairlineDivider()
-
-        // Row 3 - wake word
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { onToggleWakeWord(!wakeWordEnabled) }
-                .padding(vertical = 22.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 24.dp, vertical = 12.dp)
         ) {
-            Text(
-                text = "wake word",
-                style = JarvisTypography.bodyLight,
-                color = palette.primary
-            )
-            MonochromeSwitch(
-                checked = wakeWordEnabled,
-                onCheckedChange = onToggleWakeWord
+            SettingsTopBar(title = "settings", backLabel = "done", onBack = onBack)
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                HairlineDivider()
+
+                // Row 1 - api key
+                SettingsActionRow(
+                    label = "api key",
+                    value = maskedApiKey,
+                    valueColor = if (maskedApiKey == "not set") palette.accentGold else palette.secondary,
+                    onClick = onOpenApiKey
+                )
+                HairlineDivider()
+
+                // Row 2 - live model
+                SettingsActionRow(
+                    label = "model",
+                    value = JarvisConstants.modelDisplayName(selectedModel),
+                    valueColor = palette.accentCyan,
+                    onClick = onCycleModel
+                )
+                HairlineDivider()
+
+                // Row 3 - voice
+                SettingsActionRow(
+                    label = "voice",
+                    value = selectedVoice.lowercase(),
+                    valueColor = palette.accentCyan,
+                    onClick = onOpenVoicePicker
+                )
+                HairlineDivider()
+
+                // Row 4 - wake word
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onToggleWakeWord(!wakeWordEnabled) }
+                        .padding(vertical = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "wake word",
+                        style = JarvisTypography.bodyLight,
+                        color = palette.primary
+                    )
+                    MonochromeSwitch(
+                        checked = wakeWordEnabled,
+                        onCheckedChange = onToggleWakeWord
+                    )
+                }
+                HairlineDivider()
+
+                // Row 5 - user name
+                SettingsActionRow(
+                    label = "your name",
+                    value = userName.ifBlank { "not set" },
+                    onClick = {
+                        draftName = userName
+                        editingName = true
+                    }
+                )
+                HairlineDivider()
+
+                // Row 6 - language
+                SettingsActionRow(
+                    label = "language",
+                    value = language.lowercase(),
+                    onClick = onCycleLanguage
+                )
+                HairlineDivider()
+
+                // Row 7 - theme
+                SettingsActionRow(
+                    label = "theme",
+                    value = if (isDarkTheme) "dark" else "light",
+                    onClick = { onToggleTheme(!isDarkTheme) }
+                )
+                HairlineDivider()
+
+                // Row 8 - phone control
+                SettingsActionRow(
+                    label = "phone control",
+                    value = if (accessibilityOn) "on" else "off",
+                    valueColor = if (accessibilityOn) palette.accentCyan else palette.secondary,
+                    onClick = onOpenPhoneControlExplainer
+                )
+                HairlineDivider()
+            }
+        }
+
+        if (editingName) {
+            NameEditOverlay(
+                draft = draftName,
+                onDraftChange = { draftName = it },
+                onCancel = { editingName = false },
+                onSave = {
+                    onSaveUserName(draftName)
+                    editingName = false
+                }
             )
         }
-        HairlineDivider()
-
-        // Row 4 - theme
-        SettingsActionRow(
-            label = "theme",
-            value = if (isDarkTheme) "black" else "white",
-            onClick = { onToggleTheme(!isDarkTheme) }
-        )
-        HairlineDivider()
-
-        // Row 5 - phone control
-        SettingsActionRow(
-            label = "phone control",
-            value = if (accessibilityOn) "on" else "off",
-            onClick = onOpenPhoneControlExplainer
-        )
-        HairlineDivider()
     }
 }
 
@@ -139,6 +210,7 @@ fun SettingsScreen(
 private fun SettingsActionRow(
     label: String,
     value: String,
+    valueColor: Color = LocalJarvisPalette.current.secondary,
     onClick: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
@@ -150,7 +222,7 @@ private fun SettingsActionRow(
                 indication = null,
                 onClick = onClick
             )
-            .padding(vertical = 22.dp),
+            .padding(vertical = 20.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -162,7 +234,98 @@ private fun SettingsActionRow(
         Text(
             text = value,
             style = JarvisTypography.statusMono,
-            color = palette.secondary
+            color = valueColor
         )
+    }
+}
+
+@Composable
+private fun NameEditOverlay(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSave: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background.copy(alpha = 0.88f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.background)
+                .border(onePx, palette.accentCyan.copy(alpha = 0.55f))
+                .padding(22.dp)
+        ) {
+            Text(
+                text = "your name",
+                style = JarvisTypography.statusMono,
+                color = palette.accentCyan
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(onePx, palette.divider)
+                    .padding(horizontal = 12.dp, vertical = 14.dp)
+            ) {
+                if (draft.isEmpty()) {
+                    Text(
+                        text = "enter name",
+                        style = JarvisTypography.bodyLight,
+                        color = palette.secondary
+                    )
+                }
+                BasicTextField(
+                    value = draft,
+                    onValueChange = { onDraftChange(it.take(48)) },
+                    singleLine = true,
+                    textStyle = JarvisTypography.bodyLight.copy(color = palette.primary),
+                    cursorBrush = SolidColor(palette.accentCyan),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "cancel",
+                    style = JarvisTypography.statusMono,
+                    color = palette.secondary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onCancel
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                Text(
+                    text = "save",
+                    style = JarvisTypography.statusMono,
+                    color = palette.accentCyan,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onSave
+                        )
+                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
+                )
+            }
+        }
     }
 }

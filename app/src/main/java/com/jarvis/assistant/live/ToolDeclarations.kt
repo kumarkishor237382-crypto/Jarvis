@@ -4,7 +4,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 
 /**
- * Builds Gemini Live functionDeclarations for all 16 screen and direct phone-control tools.
+ * Builds Gemini Live functionDeclarations for all screen, direct phone-control, and memory tools.
  */
 object ToolDeclarations {
 
@@ -177,6 +177,31 @@ object ToolDeclarations {
                         )
                     ),
                     required = listOf("name")
+                )
+            )
+
+            add(
+                decl(
+                    "save_memory",
+                    "Save a lasting user fact, preference, or task summary to long-term memory.",
+                    props = mapOf(
+                        "category" to prop("string", "Memory type", listOf("fact", "preference", "task")),
+                        "key" to prop("string", "Short unique topic slug (e.g. preferred_music_app)"),
+                        "content" to prop("string", "Concise summary to remember"),
+                        "importance" to prop("integer", "Importance 1..3 (3 = highest)")
+                    ),
+                    required = listOf("category", "key", "content")
+                )
+            )
+
+            add(
+                decl(
+                    "search_memory",
+                    "Search saved long-term memories by keyword, or pass empty query for recent memories.",
+                    props = mapOf(
+                        "query" to prop("string", "Search keyword or empty string")
+                    ),
+                    required = listOf("query")
                 )
             )
 

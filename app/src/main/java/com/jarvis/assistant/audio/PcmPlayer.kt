@@ -79,7 +79,6 @@ class PcmPlayer(
                 if (!activelyWriting.getAndSet(true)) {
                     onPlaybackStateChanged(true)
                 }
-                onLevel(computeRmsLevel(chunk.pcm))
                 writeChunk(audioTrack, chunk)
             }
             onLevel(0f)
@@ -151,18 +150,30 @@ class PcmPlayer(
         var offset = 0
         val data = chunk.pcm
         while (offset < data.size && running.get() && chunk.generation == generation.get()) {
-            val written = audioTrack.write(data, offset, data.size - offset, AudioTrack.WRITE_BLOCKING)
-            if (written <= 0) break
-            offset += written
+            val sliceLen = minOf(LEVEL_SLICE_BYTES, data.size - offset)
+            onLevel(computeRmsLevel(data, offset, sliceLen))
+            var sliceWritten = 0
+            while (sliceWritten < sliceLen && running.get() && chunk.generation == generation.get()) {
+                val written = audioTrack.write(
+                    data,
+                    offset + sliceWritten,
+                    sliceLen - sliceWritten,
+                    AudioTrack.WRITE_BLOCKING
+                )
+                if (written <= 0) return
+                sliceWritten += written
+            }
+            offset += sliceWritten
         }
     }
 
-    private fun computeRmsLevel(pcm: ByteArray): Float {
-        val samples = pcm.size / 2
+    private fun computeRmsLevel(pcm: ByteArray, offset: Int, length: Int): Float {
+        val samples = length / 2
         if (samples <= 0) return 0f
         var sumSq = 0.0
-        var i = 0
-        while (i + 1 < pcm.size) {
+        var i = offset
+        val end = offset + length
+        while (i + 1 < end) {
             val lo = pcm[i].toInt() and 0xFF
             val hi = pcm[i + 1].toInt()
             val sample = (hi shl 8) or lo
@@ -176,5 +187,6 @@ class PcmPlayer(
 
     companion object {
         const val SAMPLE_RATE = 24_000
+        private const val LEVEL_SLICE_BYTES = 960 // 20 ms @ 24 kHz mono 16-bit
     }
 }

@@ -1,6 +1,8 @@
 package com.jarvis.assistant.live
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.jarvis.assistant.audio.AudioSessionRouter
 import com.jarvis.assistant.audio.PcmPlayer
 import com.jarvis.assistant.data.JarvisPreferences
@@ -12,7 +14,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Previews a chosen voice by opening a short Gemini Live session and streaming a single sample line.
+ * Previews a chosen voice using the currently selected Gemini Live model and posts callbacks to Main.
  */
 class VoicePreviewPlayer(
     private val context: Context,
@@ -20,6 +22,7 @@ class VoicePreviewPlayer(
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var currentClient: GeminiLiveClient? = null
     private var currentPlayer: PcmPlayer? = null
     private var currentRouter: AudioSessionRouter? = null
@@ -35,12 +38,14 @@ class VoicePreviewPlayer(
 
         val apiKey = prefs.getApiKey()
         if (apiKey.isNullOrBlank()) {
-            onError("add your api key in settings")
-            onState(null)
+            mainHandler.post {
+                onError("add your api key in settings")
+                onState(null)
+            }
             return
         }
 
-        onState(voiceName)
+        mainHandler.post { onState(voiceName) }
         val router = AudioSessionRouter(context).also { it.acquire() }
         val player = PcmPlayer(onLevel = {}, onPlaybackStateChanged = {}).also { it.start() }
         val client = GeminiLiveClient()
@@ -52,11 +57,12 @@ class VoicePreviewPlayer(
         timeoutJob = scope.launch {
             delay(12_000L)
             stop()
-            onState(null)
+            mainHandler.post { onState(null) }
         }
 
         client.connect(
             apiKey = apiKey,
+            model = prefs.getModel(),
             voiceName = voiceName,
             systemInstruction = "You are Jarvis. Speak concisely and naturally.",
             includeTools = false,
@@ -77,7 +83,7 @@ class VoicePreviewPlayer(
                     scope.launch {
                         player.awaitDrain(6_000L)
                         stop()
-                        onState(null)
+                        mainHandler.post { onState(null) }
                     }
                 }
 
@@ -87,13 +93,15 @@ class VoicePreviewPlayer(
 
                 override fun onClosed(code: Int, reason: String) {
                     stop()
-                    onState(null)
+                    mainHandler.post { onState(null) }
                 }
 
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
                     stop()
-                    onError(errorSummary)
-                    onState(null)
+                    mainHandler.post {
+                        onError(errorSummary)
+                        onState(null)
+                    }
                 }
             }
         )

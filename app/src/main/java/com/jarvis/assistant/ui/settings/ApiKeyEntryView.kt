@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ApiKeyEntryView(
     initialKey: String,
+    selectedModel: String,
     onSave: (String) -> Unit,
     onClear: () -> Unit,
     onCancel: () -> Unit
@@ -128,7 +129,7 @@ fun ApiKeyEntryView(
                 testing = true
                 testStatus = null
                 scope.launch {
-                    val ok = GeminiLiveClient.testConnection(draft)
+                    val ok = GeminiLiveClient.testConnection(draft, selectedModel)
                     testStatus = if (ok) "ok" else "failed"
                     testing = false
                 }
@@ -138,7 +139,7 @@ fun ApiKeyEntryView(
                 Text(
                     text = status,
                     style = JarvisTypography.statusMono,
-                    color = palette.primary
+                    color = if (status == "ok") palette.accentCyan else palette.accentAlert
                 )
             }
         }

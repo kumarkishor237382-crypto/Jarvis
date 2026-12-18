@@ -24,22 +24,37 @@ data class JarvisPalette(
     val primary: Color,
     val secondary: Color,
     val divider: Color,
+    val accentCyan: Color,
+    val accentBlue: Color,
+    val accentIndigo: Color,
+    val accentGold: Color,
+    val accentAlert: Color,
     val isDark: Boolean
 )
 
 val DarkJarvisPalette = JarvisPalette(
-    background = Color(0xFF000000),
-    primary = Color(0xFFFFFFFF),
-    secondary = Color(0xFF808080),
-    divider = Color(0xFF262626),
+    background = Color(0xFF040812),
+    primary = Color(0xFFF2F8FF),
+    secondary = Color(0xFF93ADC9),
+    divider = Color(0xFF172844),
+    accentCyan = Color(0xFF00E5FF),
+    accentBlue = Color(0xFF007BFF),
+    accentIndigo = Color(0xFF0A1128),
+    accentGold = Color(0xFFFFB300),
+    accentAlert = Color(0xFFFF3B5C),
     isDark = true
 )
 
 val LightJarvisPalette = JarvisPalette(
-    background = Color(0xFFFFFFFF),
-    primary = Color(0xFF000000),
-    secondary = Color(0xFF808080),
-    divider = Color(0xFFD9D9D9),
+    background = Color(0xFFF7FAFD),
+    primary = Color(0xFF0A1128),
+    secondary = Color(0xFF475569),
+    divider = Color(0xFFCBD5E1),
+    accentCyan = Color(0xFF0077B6),
+    accentBlue = Color(0xFF004E98),
+    accentIndigo = Color(0xFFE3EEF9),
+    accentGold = Color(0xFFB36B00),
+    accentAlert = Color(0xFFC62828),
     isDark = false
 )
 
