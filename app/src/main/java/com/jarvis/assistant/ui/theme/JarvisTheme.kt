@@ -17,48 +17,95 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.jarvis.assistant.data.HudColorScheme
 
 @Immutable
 data class JarvisPalette(
+    val scheme: HudColorScheme,
     val background: Color,
+    val surface: Color,
     val primary: Color,
     val secondary: Color,
     val divider: Color,
+    val gridBorder: Color,
     val accentCyan: Color,
     val accentBlue: Color,
+    val highlight: Color,
     val accentIndigo: Color,
     val accentGold: Color,
     val accentAlert: Color,
     val isDark: Boolean
 )
 
-val DarkJarvisPalette = JarvisPalette(
-    background = Color(0xFF040812),
-    primary = Color(0xFFF2F8FF),
-    secondary = Color(0xFF93ADC9),
-    divider = Color(0xFF172844),
+val StarkCyanPalette = JarvisPalette(
+    scheme = HudColorScheme.STARK_CYAN,
+    background = Color(0xFF030712),
+    surface = Color(0xCC091326),
+    primary = Color(0xFFF0F9FF),
+    secondary = Color(0xFF7FA6C9),
+    divider = Color(0x3800E5FF),
+    gridBorder = Color(0x4700E5FF),
     accentCyan = Color(0xFF00E5FF),
     accentBlue = Color(0xFF007BFF),
-    accentIndigo = Color(0xFF0A1128),
+    highlight = Color(0xFFA5F3FC),
+    accentIndigo = Color(0xFF091326),
     accentGold = Color(0xFFFFB300),
     accentAlert = Color(0xFFFF3B5C),
     isDark = true
 )
 
-val LightJarvisPalette = JarvisPalette(
-    background = Color(0xFFF7FAFD),
-    primary = Color(0xFF0A1128),
+val JarvisGoldPalette = JarvisPalette(
+    scheme = HudColorScheme.JARVIS_GOLD,
+    background = Color(0xFF0B0702),
+    surface = Color(0xCC1A1205),
+    primary = Color(0xFFFFFBEB),
+    secondary = Color(0xFFC9A978),
+    divider = Color(0x38FFB300),
+    gridBorder = Color(0x47FFB300),
+    accentCyan = Color(0xFFFFB300),
+    accentBlue = Color(0xFFFF6F00),
+    highlight = Color(0xFFFFE082),
+    accentIndigo = Color(0xFF1A1205),
+    accentGold = Color(0xFFFFB300),
+    accentAlert = Color(0xFFFF3B5C),
+    isDark = true
+)
+
+val LightStarkCyanPalette = JarvisPalette(
+    scheme = HudColorScheme.STARK_CYAN,
+    background = Color(0xFFF4F8FC),
+    surface = Color(0xE6FFFFFF),
+    primary = Color(0xFF091326),
     secondary = Color(0xFF475569),
-    divider = Color(0xFFCBD5E1),
+    divider = Color(0x400077B6),
+    gridBorder = Color(0x520077B6),
     accentCyan = Color(0xFF0077B6),
     accentBlue = Color(0xFF004E98),
+    highlight = Color(0xFF00B4D8),
     accentIndigo = Color(0xFFE3EEF9),
     accentGold = Color(0xFFB36B00),
-    accentAlert = Color(0xFFC62828),
+    accentAlert = Color(0xFFD92647),
     isDark = false
 )
 
-val LocalJarvisPalette = staticCompositionLocalOf { DarkJarvisPalette }
+val LightJarvisGoldPalette = JarvisPalette(
+    scheme = HudColorScheme.JARVIS_GOLD,
+    background = Color(0xFFFDF9F0),
+    surface = Color(0xE6FFFBEB),
+    primary = Color(0xFF1A1205),
+    secondary = Color(0xFF6E5734),
+    divider = Color(0x40B36B00),
+    gridBorder = Color(0x52B36B00),
+    accentCyan = Color(0xFFC77700),
+    accentBlue = Color(0xFFD95300),
+    highlight = Color(0xFFF59E0B),
+    accentIndigo = Color(0xFFFEF3C7),
+    accentGold = Color(0xFFC77700),
+    accentAlert = Color(0xFFD92647),
+    isDark = false
+)
+
+val LocalJarvisPalette = staticCompositionLocalOf { StarkCyanPalette }
 
 object JarvisTypography {
     val bodyLight = TextStyle(
@@ -79,16 +126,29 @@ object JarvisTypography {
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        letterSpacing = 2.4.sp
+        letterSpacing = 2.0.sp
+    )
+
+    val hudTelemetry = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        fontSize = 10.sp,
+        letterSpacing = 1.4.sp
     )
 }
 
 @Composable
 fun JarvisTheme(
-    isDark: Boolean,
+    hudScheme: HudColorScheme = HudColorScheme.STARK_CYAN,
+    isDark: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val palette = if (isDark) DarkJarvisPalette else LightJarvisPalette
+    val palette = when {
+        isDark && hudScheme == HudColorScheme.JARVIS_GOLD -> JarvisGoldPalette
+        isDark -> StarkCyanPalette
+        hudScheme == HudColorScheme.JARVIS_GOLD -> LightJarvisGoldPalette
+        else -> LightStarkCyanPalette
+    }
     val view = LocalView.current
 
     if (!view.isInEditMode) {

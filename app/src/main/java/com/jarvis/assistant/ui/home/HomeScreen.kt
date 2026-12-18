@@ -1,41 +1,77 @@
 package com.jarvis.assistant.ui.home
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.data.HudColorScheme
+import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.ui.orb.JarvisOrb
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.ui.theme.JarvisTypography
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * Minimalist monochrome Home screen: centered orb, single status line, top-right "settings",
- * and a hidden debug row toggled by long-pressing the status line.
+ * Full-screen Stark J.A.R.V.I.S. tactical HUD with live telemetry, holographic core,
+ * segmented audio meter, and tactical action console.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -43,16 +79,48 @@ fun HomeScreen(
     orbState: OrbState,
     audioLevel: Float,
     hasApiKey: Boolean,
+    selectedModel: String,
+    wakeWordEnabled: Boolean,
+    hudScheme: HudColorScheme,
     transientError: String?,
     onOrbTap: () -> Unit,
+    onToggleHudTheme: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
+    val context = LocalContext.current
 
     var debugVisible by remember { mutableStateOf(false) }
     var debugState by remember { mutableStateOf<OrbState?>(null) }
-    var debugAudio by remember { mutableFloatStateOf(0.4f) }
+    var debugAudio by remember { mutableFloatStateOf(0.45f) }
     var pulseEnabled by remember { mutableStateOf(true) }
+
+    var clockText by remember { mutableStateOf(formatClockNow()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockText = formatClockNow()
+            delay(1_000L)
+        }
+    }
+
+    var batteryPct by remember { mutableIntStateOf(readBatteryPercent(context)) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+                if (level >= 0 && scale > 0) {
+                    batteryPct = ((level * 100f) / scale).toInt().coerceIn(0, 100)
+                }
+            }
+        }
+        runCatching {
+            context.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
 
     val effectiveState = when {
         debugState != null -> debugState!!
@@ -61,138 +129,671 @@ fun HomeScreen(
     }
     val effectiveAudio = if (debugState != null) debugAudio else audioLevel
 
-    val statusText = when {
-        !transientError.isNullOrBlank() -> transientError
-        debugState != null -> effectiveState.statusLabel()
-        !hasApiKey -> "add your api key in settings"
-        else -> effectiveState.statusLabel()
+    val stateAccent = when (effectiveState) {
+        OrbState.ERROR -> palette.accentAlert
+        OrbState.THINKING -> palette.highlight
+        OrbState.LISTENING, OrbState.SPEAKING -> palette.accentCyan
+        OrbState.STANDBY -> if (!hasApiKey) palette.accentGold else palette.accentCyan
     }
 
-    val statusColor = when {
-        !transientError.isNullOrBlank() -> palette.accentAlert
-        !hasApiKey -> palette.accentGold
-        effectiveState == OrbState.THINKING -> palette.accentGold
-        effectiveState == OrbState.LISTENING || effectiveState == OrbState.SPEAKING -> palette.accentCyan
-        else -> palette.secondary
+    val consoleHeaderText = when {
+        !transientError.isNullOrBlank() && debugState == null ->
+            "ALERT // ${transientError.uppercase()}"
+        !hasApiKey && debugState == null ->
+            "SETUP // ADD API KEY IN CONFIG"
+        effectiveState == OrbState.STANDBY ->
+            "STANDBY // SAY \"WAKE UP JARVIS\""
+        effectiveState == OrbState.LISTENING ->
+            "AUDIO LOCK // LISTENING..."
+        effectiveState == OrbState.THINKING ->
+            "NEURAL CORE // PROCESSING"
+        effectiveState == OrbState.SPEAKING ->
+            "VOICE LINK // TRANSMITTING"
+        effectiveState == OrbState.ERROR ->
+            "ALERT // SYSTEM FAULT"
+        else -> "STANDBY // SAY \"WAKE UP JARVIS\""
+    }
+
+    val coreCalloutLeft = when (effectiveState) {
+        OrbState.STANDBY -> if (wakeWordEnabled) "WAKE.ARMED" else "WAKE.MANUAL"
+        OrbState.LISTENING -> "MIC.LOCK"
+        OrbState.THINKING -> "NEURAL.CORE"
+        OrbState.SPEAKING -> "VOICE.TX"
+        OrbState.ERROR -> "SYS.FAULT"
+    }
+
+    val coreCalloutRight = when (effectiveState) {
+        OrbState.STANDBY -> "AUDIO.SYNC"
+        OrbState.LISTENING -> "PCM.16K"
+        OrbState.THINKING -> "TOOL.EXEC"
+        OrbState.SPEAKING -> "PCM.24K"
+        OrbState.ERROR -> "ERR.CODE"
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background)
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+    ) {
+        // Layer 1: Full-screen blueprint grid, scanlines, and radial vignette
+        HudBackgroundGrid(
+            accentColor = stateAccent,
+            secondaryColor = palette.accentBlue,
+            bgColor = palette.background
+        )
+
+        // Layer 2: Safe-area padded HUD content + 4 L-shaped corner targeting brackets
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            CornerTargetingBrackets(
+                color = stateAccent,
+                isActive = effectiveState == OrbState.LISTENING || effectiveState == OrbState.SPEAKING
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Top Telemetry Bar
+                TopTelemetryBar(
+                    modelShortTag = JarvisConstants.modelShortTag(selectedModel),
+                    clockText = clockText,
+                    batteryPct = batteryPct,
+                    statusColor = stateAccent
+                )
+
+                // Center Stage: Holographic Orb + Perimeter Callout Tags
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .padding(top = 12.dp, start = 4.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        TelemetryTag(text = coreCalloutLeft, color = stateAccent)
+                        TelemetryTag(text = coreCalloutRight, color = palette.secondary)
+                    }
+
+                    JarvisOrb(
+                        state = effectiveState,
+                        audioLevel = effectiveAudio,
+                        pulseEnabled = pulseEnabled,
+                        size = 286.dp,
+                        onClick = onOrbTap
+                    )
+                }
+
+                // Hidden Debug Bar (long-press status header to toggle)
+                if (debugVisible) {
+                    DebugControlsPanel(
+                        effectiveState = effectiveState,
+                        debugAudio = debugAudio,
+                        pulseEnabled = pulseEnabled,
+                        onSelectState = { stateOption ->
+                            debugState = if (debugState == stateOption) null else stateOption
+                        },
+                        onAudioChange = { debugAudio = it },
+                        onTogglePulse = { pulseEnabled = !pulseEnabled }
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                // Bottom Tactical Console
+                TacticalConsolePanel(
+                    headerText = consoleHeaderText,
+                    stateAccent = stateAccent,
+                    audioLevel = effectiveAudio,
+                    isSessionActive = effectiveState != OrbState.STANDBY,
+                    hudScheme = hudScheme,
+                    onHeaderLongPress = {
+                        debugVisible = !debugVisible
+                        if (!debugVisible) debugState = null
+                    },
+                    onToggleSession = onOrbTap,
+                    onToggleTheme = onToggleHudTheme,
+                    onOpenSettings = onOpenSettings
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HudBackgroundGrid(
+    accentColor: Color,
+    secondaryColor: Color,
+    bgColor: Color
+) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.46f
+
+        // Deep-space radial glow behind orb + dark vignette at edges
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    accentColor.copy(alpha = 0.09f),
+                    secondaryColor.copy(alpha = 0.04f),
+                    bgColor
+                ),
+                center = Offset(cx, cy),
+                radius = maxOf(w, h) * 0.68f
+            )
+        )
+
+        // Subtle technical blueprint grid
+        val step = 36.dp.toPx()
+        var x = 0f
+        while (x <= w) {
+            drawLine(
+                color = accentColor.copy(alpha = 0.055f),
+                start = Offset(x, 0f),
+                end = Offset(x, h),
+                strokeWidth = 1f
+            )
+            x += step
+        }
+        var y = 0f
+        while (y <= h) {
+            drawLine(
+                color = accentColor.copy(alpha = 0.055f),
+                start = Offset(0f, y),
+                end = Offset(w, y),
+                strokeWidth = 1f
+            )
+            y += step
+        }
+
+        // Faint holographic horizontal scanlines
+        val scanStep = 6.dp.toPx()
+        var sy = 0f
+        while (sy <= h) {
+            drawLine(
+                color = accentColor.copy(alpha = 0.025f),
+                start = Offset(0f, sy),
+                end = Offset(w, sy),
+                strokeWidth = 1f
+            )
+            sy += scanStep
+        }
+    }
+}
+
+@Composable
+private fun CornerTargetingBrackets(
+    color: Color,
+    isActive: Boolean
+) {
+    val alpha = if (isActive) 0.85f else 0.45f
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val arm = 24.dp.toPx()
+        val stroke = 2.dp.toPx()
+        val w = size.width
+        val h = size.height
+        val bracketColor = color.copy(alpha = alpha)
+
+        // Top-left
+        drawLine(bracketColor, Offset(0f, 0f), Offset(arm, 0f), stroke, StrokeCap.Square)
+        drawLine(bracketColor, Offset(0f, 0f), Offset(0f, arm), stroke, StrokeCap.Square)
+        // Top-right
+        drawLine(bracketColor, Offset(w - arm, 0f), Offset(w, 0f), stroke, StrokeCap.Square)
+        drawLine(bracketColor, Offset(w, 0f), Offset(w, arm), stroke, StrokeCap.Square)
+        // Bottom-left
+        drawLine(bracketColor, Offset(0f, h - arm), Offset(0f, h), stroke, StrokeCap.Square)
+        drawLine(bracketColor, Offset(0f, h), Offset(arm, h), stroke, StrokeCap.Square)
+        // Bottom-right
+        drawLine(bracketColor, Offset(w - arm, h), Offset(w, h), stroke, StrokeCap.Square)
+        drawLine(bracketColor, Offset(w, h - arm), Offset(w, h), stroke, StrokeCap.Square)
+    }
+}
+
+@Composable
+private fun TopTelemetryBar(
+    modelShortTag: String,
+    clockText: String,
+    batteryPct: Int,
+    statusColor: Color
+) {
+    val palette = LocalJarvisPalette.current
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "J.A.R.V.I.S // OS v2.0",
+                        style = JarvisTypography.hudTelemetry.copy(
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = palette.primary
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = "MEM: ONLINE • $modelShortTag",
+                    style = JarvisTypography.hudTelemetry,
+                    color = palette.secondary
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = clockText,
+                    style = JarvisTypography.hudTelemetry.copy(
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = palette.primary
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                val batLabel = if (batteryPct >= 0) "BAT $batteryPct%" else "BAT --%"
+                Text(
+                    text = batLabel,
+                    style = JarvisTypography.hudTelemetry,
+                    color = statusColor
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+        ) {
+            val y = size.height * 0.5f
+            drawLine(
+                color = palette.gridBorder,
+                start = Offset(0f, y),
+                end = Offset(size.width, y),
+                strokeWidth = 1.dp.toPx()
+            )
+            // Accent end ticks
+            drawLine(
+                color = statusColor.copy(alpha = 0.85f),
+                start = Offset(0f, y),
+                end = Offset(28.dp.toPx(), y),
+                strokeWidth = 2.dp.toPx()
+            )
+            drawLine(
+                color = statusColor.copy(alpha = 0.85f),
+                start = Offset(size.width - 28.dp.toPx(), y),
+                end = Offset(size.width, y),
+                strokeWidth = 2.dp.toPx()
+            )
+        }
+    }
+}
+
+@Composable
+private fun TelemetryTag(text: String, color: Color) {
+    val palette = LocalJarvisPalette.current
+    Box(
+        modifier = Modifier
+            .border(1.dp, color.copy(alpha = 0.35f), CutCornerShape(4.dp))
+            .background(palette.surface, CutCornerShape(4.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
         Text(
-            text = "settings",
-            style = JarvisTypography.statusMono,
-            color = palette.secondary,
+            text = text,
+            style = JarvisTypography.hudTelemetry,
+            color = color
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TacticalConsolePanel(
+    headerText: String,
+    stateAccent: Color,
+    audioLevel: Float,
+    isSessionActive: Boolean,
+    hudScheme: HudColorScheme,
+    onHeaderLongPress: () -> Unit,
+    onToggleSession: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val consoleShape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clip(consoleShape)
+            .background(palette.surface)
+            .border(1.dp, stateAccent.copy(alpha = 0.38f), consoleShape)
+    ) {
+        // Glowing left accent bar
+        Box(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onOpenSettings
-                )
-                .padding(4.dp)
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(stateAccent)
         )
 
         Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.align(Alignment.Center)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            JarvisOrb(
-                state = effectiveState,
-                audioLevel = effectiveAudio,
-                pulseEnabled = pulseEnabled,
-                onClick = onOrbTap
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
             Text(
-                text = statusText,
-                style = JarvisTypography.statusMono,
-                color = statusColor,
-                textAlign = TextAlign.Center,
+                text = headerText,
+                style = JarvisTypography.hudTelemetry.copy(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.5.sp
+                ),
+                color = stateAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
+                    .fillMaxWidth()
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
-                        onLongClick = {
-                            debugVisible = !debugVisible
-                            if (!debugVisible) {
-                                debugState = null
-                            }
-                        }
+                        onLongClick = onHeaderLongPress
                     )
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
             )
-        }
 
-        if (debugVisible) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 20-bar segmented LED audio-level meter
+            SegmentedAudioMeter(
+                level = audioLevel,
+                activeColor = stateAccent,
+                inactiveColor = palette.divider
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Tactical Action Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OrbState.entries.forEach { stateOption ->
-                        val selected = effectiveState == stateOption
-                        Text(
-                            text = stateOption.statusLabel(),
-                            style = JarvisTypography.statusMono,
-                            color = if (selected) palette.accentCyan else palette.secondary,
-                            modifier = Modifier
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) {
-                                    debugState = if (debugState == stateOption) null else stateOption
-                                }
-                                .padding(vertical = 4.dp)
-                        )
-                    }
-                }
+                TacticalButton(
+                    label = if (hudScheme == HudColorScheme.STARK_CYAN) "CYAN" else "GOLD",
+                    accentColor = palette.accentCyan,
+                    modifier = Modifier.weight(1f),
+                    onClick = onToggleTheme,
+                    icon = { color -> ThemeDiamondIcon(color) }
+                )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                TacticalButton(
+                    label = if (isSessionActive) "ABORT" else "ENGAGE",
+                    accentColor = if (isSessionActive) palette.accentAlert else stateAccent,
+                    highlighted = true,
+                    modifier = Modifier.weight(1.45f),
+                    onClick = onToggleSession,
+                    icon = { color -> MicVectorIcon(color) }
+                )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Slider(
-                        value = debugAudio,
-                        onValueChange = { debugAudio = it },
-                        colors = SliderDefaults.colors(
-                            thumbColor = palette.accentCyan,
-                            activeTrackColor = palette.accentCyan,
-                            inactiveTrackColor = palette.divider
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = if (pulseEnabled) "pulse:on" else "pulse:off",
-                        style = JarvisTypography.statusMono,
-                        color = palette.accentCyan,
-                        modifier = Modifier
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                pulseEnabled = !pulseEnabled
-                            }
-                            .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
-                    )
-                }
+                TacticalButton(
+                    label = "CONFIG",
+                    accentColor = palette.secondary,
+                    modifier = Modifier.weight(1f),
+                    onClick = onOpenSettings,
+                    icon = { color -> GearVectorIcon(color) }
+                )
             }
         }
     }
+}
+
+@Composable
+private fun SegmentedAudioMeter(
+    level: Float,
+    activeColor: Color,
+    inactiveColor: Color
+) {
+    val clamped = level.coerceIn(0f, 1f)
+    val totalBars = 20
+    val litBars = (clamped * totalBars).toInt()
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (i in 0 until totalBars) {
+            val isLit = i < litBars || (clamped > 0.03f && i == 0)
+            val barColor = if (isLit) {
+                if (i >= totalBars - 3) activeColor else activeColor.copy(alpha = 0.85f)
+            } else {
+                inactiveColor
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(barColor)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TacticalButton(
+    label: String,
+    accentColor: Color,
+    highlighted: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val shape = CutCornerShape(6.dp)
+    val bg = if (highlighted) accentColor.copy(alpha = 0.14f) else palette.background.copy(alpha = 0.55f)
+    val borderAlpha = if (highlighted) 0.78f else 0.42f
+
+    Row(
+        modifier = modifier
+            .height(38.dp)
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, accentColor.copy(alpha = borderAlpha), shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        icon(accentColor)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = JarvisTypography.hudTelemetry.copy(
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp
+            ),
+            color = if (highlighted) palette.primary else accentColor,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ThemeDiamondIcon(color: Color) {
+    val path = remember { Path() }
+    Canvas(modifier = Modifier.size(13.dp)) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val r = size.minDimension * 0.44f
+        path.rewind()
+        path.moveTo(cx, cy - r)
+        path.lineTo(cx + r, cy)
+        path.lineTo(cx, cy + r)
+        path.lineTo(cx - r, cy)
+        path.close()
+        drawPath(path = path, color = color, style = Stroke(width = 1.6.dp.toPx()))
+        drawCircle(color = color, radius = r * 0.32f, center = Offset(cx, cy))
+    }
+}
+
+@Composable
+private fun MicVectorIcon(color: Color) {
+    Canvas(modifier = Modifier.size(13.dp)) {
+        val cx = size.width * 0.5f
+        val w = size.width
+        val h = size.height
+        val stroke = 1.6.dp.toPx()
+        // Capsule mic head
+        drawLine(color, Offset(cx, h * 0.14f), Offset(cx, h * 0.52f), stroke * 1.9f, StrokeCap.Round)
+        // Cradle arc
+        drawArc(
+            color = color,
+            startAngle = 0f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.22f, h * 0.26f),
+            size = androidx.compose.ui.geometry.Size(w * 0.56f, h * 0.44f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        // Stand
+        drawLine(color, Offset(cx, h * 0.70f), Offset(cx, h * 0.88f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.32f, h * 0.88f), Offset(w * 0.68f, h * 0.88f), stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun GearVectorIcon(color: Color) {
+    Canvas(modifier = Modifier.size(13.dp)) {
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+        val rInner = size.minDimension * 0.22f
+        val rMid = size.minDimension * 0.34f
+        val rOuter = size.minDimension * 0.46f
+        val stroke = 1.4.dp.toPx()
+
+        drawCircle(color = color, radius = rInner, center = Offset(cx, cy), style = Stroke(width = stroke))
+        for (i in 0 until 6) {
+            val rad = (i * 60.0 * PI / 180.0).toFloat()
+            val cosA = cos(rad)
+            val sinA = sin(rad)
+            drawLine(
+                color = color,
+                start = Offset(cx + cosA * rMid, cy + sinA * rMid),
+                end = Offset(cx + cosA * rOuter, cy + sinA * rOuter),
+                strokeWidth = stroke * 1.3f,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+private fun DebugControlsPanel(
+    effectiveState: OrbState,
+    debugAudio: Float,
+    pulseEnabled: Boolean,
+    onSelectState: (OrbState) -> Unit,
+    onAudioChange: (Float) -> Unit,
+    onTogglePulse: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, palette.gridBorder, CutCornerShape(6.dp))
+            .background(palette.surface, CutCornerShape(6.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OrbState.entries.forEach { stateOption ->
+                val selected = effectiveState == stateOption
+                Text(
+                    text = stateOption.statusLabel(),
+                    style = JarvisTypography.hudTelemetry,
+                    color = if (selected) palette.accentCyan else palette.secondary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onSelectState(stateOption) }
+                        .padding(vertical = 4.dp)
+                )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Slider(
+                value = debugAudio,
+                onValueChange = onAudioChange,
+                colors = SliderDefaults.colors(
+                    thumbColor = palette.accentCyan,
+                    activeTrackColor = palette.accentCyan,
+                    inactiveTrackColor = palette.divider
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (pulseEnabled) "pulse:on" else "pulse:off",
+                style = JarvisTypography.hudTelemetry,
+                color = palette.accentCyan,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onTogglePulse
+                    )
+                    .padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
+            )
+        }
+    }
+}
+
+private fun formatClockNow(): String {
+    return SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+}
+
+private fun readBatteryPercent(context: Context): Int {
+    return runCatching {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val pct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        if (pct in 0..100) pct else -1
+    }.getOrDefault(-1)
 }

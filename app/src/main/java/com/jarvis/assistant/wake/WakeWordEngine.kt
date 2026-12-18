@@ -35,7 +35,7 @@ class WakeWordEngine(private val context: Context) {
                 return false
             }
 
-            val grammar = """["hey jarvis","ok jarvis","jarvis","[unk]"]"""
+            val grammar = """["wake up jarvis","wakeup jarvis","wake up jarves","wake up jarvish","[unk]"]"""
             val rec = try {
                 Recognizer(model, SAMPLE_RATE.toFloat(), grammar)
             } catch (_: Throwable) {
@@ -79,7 +79,7 @@ class WakeWordEngine(private val context: Context) {
                     // Ignore partialResult completely; only fire on finalized exact matches.
                     if (rec.acceptWaveForm(buffer, read)) {
                         val text = extractText(rec.result)
-                        if (text in JarvisConstants.WAKE_PHRASES) {
+                        if (isWakePhraseMatch(text)) {
                             running.set(false)
                             onWakeDetected()
                             break
@@ -155,6 +155,15 @@ class WakeWordEngine(private val context: Context) {
             JsonParser.parseString(jsonResult).asJsonObject
                 .get("text")?.asString?.trim()?.lowercase().orEmpty()
         }.getOrDefault("")
+    }
+
+    private fun isWakePhraseMatch(text: String): Boolean {
+        if (text.isBlank()) return false
+        if (text in JarvisConstants.WAKE_PHRASES) return true
+        val tokens = text.split(' ').filter { it.isNotBlank() }
+        val hasWake = "wakeup" in tokens || ("wake" in tokens && "up" in tokens)
+        val hasJarvis = tokens.any { it == "jarvis" || it == "jarves" || it == "jarvish" }
+        return hasWake && hasJarvis
     }
 
     companion object {

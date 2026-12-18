@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.ui.home.HomeScreen
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
+            val hudScheme by controller.prefs.hudThemeFlow.collectAsState()
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
             val hasApiKey by controller.prefs.hasApiKeyFlow.collectAsState()
@@ -103,7 +105,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            JarvisTheme(isDark = isDark) {
+            JarvisTheme(hudScheme = hudScheme, isDark = isDark) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AnimatedContent(
                         targetState = route,
@@ -118,8 +120,19 @@ class MainActivity : ComponentActivity() {
                                 orbState = orbState,
                                 audioLevel = audioLevel,
                                 hasApiKey = hasApiKey,
+                                selectedModel = selectedModel,
+                                wakeWordEnabled = wakeWordEnabled,
+                                hudScheme = hudScheme,
                                 transientError = transientError,
                                 onOrbTap = { controller.toggleManualSession() },
+                                onToggleHudTheme = {
+                                    val next = if (hudScheme == HudColorScheme.STARK_CYAN) {
+                                        HudColorScheme.JARVIS_GOLD
+                                    } else {
+                                        HudColorScheme.STARK_CYAN
+                                    }
+                                    controller.prefs.setHudTheme(next)
+                                },
                                 onOpenSettings = { route = Route.SETTINGS }
                             )
 
@@ -127,6 +140,7 @@ class MainActivity : ComponentActivity() {
                                 maskedApiKey = maskedKey,
                                 selectedModel = selectedModel,
                                 selectedVoice = selectedVoice,
+                                hudScheme = hudScheme,
                                 userName = userName,
                                 language = language,
                                 wakeWordEnabled = wakeWordEnabled,
@@ -139,6 +153,14 @@ class MainActivity : ComponentActivity() {
                                     controller.prefs.setModel(models[nextIdx])
                                 },
                                 onOpenVoicePicker = { route = Route.VOICE_PICKER },
+                                onToggleHudTheme = {
+                                    val next = if (hudScheme == HudColorScheme.STARK_CYAN) {
+                                        HudColorScheme.JARVIS_GOLD
+                                    } else {
+                                        HudColorScheme.STARK_CYAN
+                                    }
+                                    controller.prefs.setHudTheme(next)
+                                },
                                 onSaveUserName = { name -> controller.prefs.setUserName(name) },
                                 onCycleLanguage = {
                                     val langs = listOf("auto", "english", "hinglish", "hindi")
@@ -279,7 +301,7 @@ private fun BatteryExemptionOverlay(
             )
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "Allow unrestricted battery use so Jarvis can keep listening for \"hey jarvis\" when the screen is off.",
+                text = "Allow unrestricted battery use so Jarvis can keep listening for \"Wake up Jarvis\" when the screen is off.",
                 style = JarvisTypography.bodyLight,
                 color = palette.secondary
             )

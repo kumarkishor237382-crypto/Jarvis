@@ -89,7 +89,7 @@ class JarvisForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val subtitle = if (taskRunning) "running phone task" else "listening for hey jarvis"
+        val subtitle = if (taskRunning) "running phone task" else "listening for wake up jarvis"
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(getString(R.string.app_name))

@@ -1,10 +1,21 @@
 package com.jarvis.assistant.data
 
+enum class HudColorScheme(val label: String) {
+    STARK_CYAN("Stark Cyan"),
+    JARVIS_GOLD("Jarvis Gold")
+}
+
 /**
- * Core app-wide constants for wake phrases, Gemini Live model/endpoint, and voices.
+ * Core app-wide constants for wake phrases, HUD themes, Gemini Live models, and voices.
  */
 object JarvisConstants {
-    val WAKE_PHRASES: List<String> = listOf("hey jarvis", "ok jarvis", "jarvis")
+    const val WAKE_DISPLAY_PHRASE = "Wake up Jarvis"
+    val WAKE_PHRASES: Set<String> = setOf(
+        "wake up jarvis",
+        "wakeup jarvis",
+        "wake up jarves",
+        "wake up jarvish"
+    )
 
     const val MODEL_GEMINI_LIVE_1 = "models/gemini-live-1"
     const val MODEL_GEMINI_31_FLASH_PREVIEW = "models/gemini-3.1-flash-live-preview"
@@ -31,6 +42,14 @@ object JarvisConstants {
     )
 
     fun modelDisplayName(model: String): String = model.removePrefix("models/")
+
+    fun modelShortTag(model: String): String {
+        return when (normalizeModel(model)) {
+            MODEL_GEMINI_LIVE_1 -> "LIVE-1"
+            MODEL_GEMINI_31_FLASH_PREVIEW -> "3.1-FLASH"
+            else -> modelDisplayName(model).uppercase().take(10)
+        }
+    }
 
     fun normalizeModel(model: String): String {
         val trimmed = model.trim()

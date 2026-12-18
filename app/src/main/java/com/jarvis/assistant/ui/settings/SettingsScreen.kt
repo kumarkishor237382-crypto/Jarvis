@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.service.JarvisAccessibilityService
 import com.jarvis.assistant.ui.theme.JarvisTypography
@@ -47,6 +48,7 @@ fun SettingsScreen(
     maskedApiKey: String,
     selectedModel: String,
     selectedVoice: String,
+    hudScheme: HudColorScheme,
     userName: String,
     language: String,
     wakeWordEnabled: Boolean,
@@ -55,6 +57,7 @@ fun SettingsScreen(
     onOpenApiKey: () -> Unit,
     onCycleModel: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onToggleHudTheme: () -> Unit,
     onSaveUserName: (String) -> Unit,
     onCycleLanguage: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
@@ -130,7 +133,40 @@ fun SettingsScreen(
                 )
                 HairlineDivider()
 
-                // Row 4 - wake word
+                // Row 4 - HUD Color (Stark Cyan vs Jarvis Gold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onToggleHudTheme
+                        )
+                        .padding(vertical = 18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "HUD Color",
+                        style = JarvisTypography.bodyLight,
+                        color = palette.primary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .border(1.dp, palette.accentCyan.copy(alpha = 0.65f))
+                            .background(palette.surface)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = hudScheme.label,
+                            style = JarvisTypography.statusMono,
+                            color = palette.accentCyan
+                        )
+                    }
+                }
+                HairlineDivider()
+
+                // Row 5 - wake word
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
