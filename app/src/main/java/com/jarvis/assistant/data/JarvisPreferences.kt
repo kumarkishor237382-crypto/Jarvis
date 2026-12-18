@@ -46,6 +46,9 @@ class JarvisPreferences(context: Context) {
     private val _wakeWordEnabledFlow = MutableStateFlow(isWakeWordEnabled())
     val wakeWordEnabledFlow: StateFlow<Boolean> = _wakeWordEnabledFlow.asStateFlow()
 
+    private val _webSearchEnabledFlow = MutableStateFlow(isWebSearchEnabled())
+    val webSearchEnabledFlow: StateFlow<Boolean> = _webSearchEnabledFlow.asStateFlow()
+
     private val _isDarkThemeFlow = MutableStateFlow(isDarkTheme())
     val isDarkThemeFlow: StateFlow<Boolean> = _isDarkThemeFlow.asStateFlow()
 
@@ -113,6 +116,13 @@ class JarvisPreferences(context: Context) {
         _wakeWordEnabledFlow.value = enabled
     }
 
+    fun isWebSearchEnabled(): Boolean = prefs.getBoolean(KEY_WEB_SEARCH, true)
+
+    fun setWebSearchEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WEB_SEARCH, enabled).apply()
+        _webSearchEnabledFlow.value = enabled
+    }
+
     fun isDarkTheme(): Boolean = prefs.getBoolean(KEY_DARK_THEME, true)
 
     fun setDarkTheme(isDark: Boolean) {
@@ -173,6 +183,7 @@ class JarvisPreferences(context: Context) {
         private const val KEY_VOICE = "selected_voice"
         private const val KEY_MODEL = "selected_live_model"
         private const val KEY_WAKE_WORD = "wake_word_enabled"
+        private const val KEY_WEB_SEARCH = "web_search_enabled"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_HUD_THEME = "hud_color_scheme"
         private const val KEY_USER_NAME = "user_name"

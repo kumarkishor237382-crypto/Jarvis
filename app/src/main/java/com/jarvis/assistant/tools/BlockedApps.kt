@@ -80,6 +80,7 @@ object BlockedApps {
         "checkout",
         "purchase",
         "transfer",
+        "send money",
         "publish",
         "unsend",
         "delete",
@@ -90,6 +91,24 @@ object BlockedApps {
         "buy",
         "order",
         "book"
+    )
+
+    private val SENSITIVE_NOTIFICATION_HINTS = listOf(
+        "otp",
+        "one-time password",
+        "one time password",
+        "verification code",
+        "security code",
+        "login code",
+        "auth code",
+        "cvv",
+        "pin is",
+        "debited",
+        "credited",
+        "upi",
+        "bank",
+        "a/c",
+        "acct"
     )
 
     fun isBlockedAppOrPackage(packageName: String?, appName: String? = null): Boolean {
@@ -112,6 +131,13 @@ object BlockedApps {
         return RISKY_TAP_LABELS.any { risky ->
             Regex("""\b${Regex.escape(risky)}\b""").containsMatchIn(normalized)
         }
+    }
+
+    fun isSensitiveNotification(packageName: String?, appName: String?, title: String, text: String): Boolean {
+        if (isBlockedAppOrPackage(packageName, appName)) return true
+        val combined = "$title $text".lowercase()
+        if (SENSITIVE_NOTIFICATION_HINTS.any { combined.contains(it) }) return true
+        return containsLuhnCardNumber(combined)
     }
 
     private fun containsLuhnCardNumber(input: String): Boolean {

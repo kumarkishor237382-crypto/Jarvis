@@ -4,13 +4,38 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 
 /**
- * Builds Gemini Live functionDeclarations for all screen, direct phone-control, and memory tools.
+ * Builds Gemini Live functionDeclarations for vision, screen automation, notifications,
+ * device system controls, and long-term memory tools.
  */
 object ToolDeclarations {
 
     fun buildFunctionDeclarations(): JsonArray {
         return JsonArray().apply {
             add(decl("inspect_screen", "Inspect labeled interactive elements on the current screen."))
+
+            add(
+                decl(
+                    "look_at_screen",
+                    "Capture a live screenshot of the screen and send it for visual inspection when accessibility elements are missing or unlabeled.",
+                    props = mapOf(
+                        "reason" to prop("string", "Optional short reason for inspecting visually")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "tap_coordinates",
+                    "Tap normalized screen coordinates (0..1000) based on visual inspection.",
+                    props = mapOf(
+                        "x" to prop("integer", "Normalized horizontal coordinate 0..1000"),
+                        "y" to prop("integer", "Normalized vertical coordinate 0..1000"),
+                        "reason" to prop("string", "What UI element is being tapped"),
+                        "user_confirmed" to prop("boolean", "True only after user confirms a risky action")
+                    ),
+                    required = listOf("x", "y", "reason")
+                )
+            )
 
             add(
                 decl(
@@ -95,13 +120,13 @@ object ToolDeclarations {
 
             add(
                 decl(
-                    "media_control",
-                    "Control active media playback.",
+                    "control_media",
+                    "Control active media playback or volume.",
                     props = mapOf(
                         "action" to prop(
                             "string",
-                            "Media action",
-                            listOf("play", "pause", "play_pause", "next", "previous", "stop")
+                            "Media or volume action",
+                            listOf("play", "pause", "play_pause", "next", "previous", "stop", "volume_up", "volume_down", "mute", "unmute")
                         )
                     ),
                     required = listOf("action")
@@ -121,10 +146,27 @@ object ToolDeclarations {
 
             add(
                 decl(
-                    "set_flashlight",
+                    "toggle_flashlight",
                     "Turn the device flashlight on or off.",
-                    props = mapOf("on" to prop("boolean", "True for on, false for off")),
-                    required = listOf("on")
+                    props = mapOf("enabled" to prop("boolean", "True for on, false for off")),
+                    required = listOf("enabled")
+                )
+            )
+
+            add(
+                decl(
+                    "get_device_status",
+                    "Get live battery percentage, charging state, and Wi-Fi or cellular network status."
+                )
+            )
+
+            add(
+                decl(
+                    "get_notifications",
+                    "Read recent non-sensitive notifications such as WhatsApp or SMS messages.",
+                    props = mapOf(
+                        "app_filter" to prop("string", "Optional app or sender filter (e.g. whatsapp, messages)")
+                    )
                 )
             )
 

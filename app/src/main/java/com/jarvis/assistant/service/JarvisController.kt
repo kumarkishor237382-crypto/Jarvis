@@ -35,12 +35,21 @@ class JarvisController private constructor(context: Context) {
     private val micExecutor = Executors.newSingleThreadExecutor()
 
     private val wakeWordEngine = WakeWordEngine(appContext)
+    private val _hudToolStatus = MutableStateFlow<String?>(null)
+    val hudToolStatus: StateFlow<String?> = _hudToolStatus.asStateFlow()
+
     private val toolDispatcher = ToolDispatcher(
         context = appContext,
         prefs = prefs,
         memoryRepository = memoryRepository,
         onVoiceSwitched = {
             activeSession?.requestVoiceReconnect()
+        },
+        onSendImageFrame = { b64 ->
+            activeSession?.sendImageFrame(b64)
+        },
+        onToolStatusChanged = { status ->
+            _hudToolStatus.value = status
         }
     )
 
@@ -96,6 +105,8 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
+    fun isSessionActive(): Boolean = activeSession != null
+
     fun toggleManualSession() {
         micExecutor.execute {
             val running = activeSession
@@ -130,6 +141,7 @@ class JarvisController private constructor(context: Context) {
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
+            _hudToolStatus.value = null
         }
     }
 
@@ -178,6 +190,7 @@ class JarvisController private constructor(context: Context) {
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
+            _hudToolStatus.value = null
             if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
                 JarvisForegroundService.updateNotificationState(appContext, taskRunning = false)
                 wakeWordEngine.start(

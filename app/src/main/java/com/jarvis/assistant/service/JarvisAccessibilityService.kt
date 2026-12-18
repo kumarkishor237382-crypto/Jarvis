@@ -3,15 +3,33 @@ package com.jarvis.assistant.service
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.Settings
+import android.util.Base64
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
+import com.jarvis.assistant.tools.BlockedApps
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * Accessibility service backing ScreenInspector and screen-control tools on a dedicated HandlerThread.
+ * Accessibility service backing ScreenInspector, Optical Scan screenshots, and screen-control tools.
  */
 class JarvisAccessibilityService : AccessibilityService() {
+
+    data class ScreenCaptureData(
+        val base64Jpeg: String,
+        val width: Int,
+        val height: Int,
+        val packageName: String,
+        val blocked: Boolean = false
+    )
 
     private var handlerThread: HandlerThread? = null
     private var serviceHandler: Handler? = null
@@ -43,6 +61,104 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     fun getInspectorHandler(): Handler? = serviceHandler
+
+    fun captureScreenBase64(maxDim: Int = 720, quality: Int = 68): String? {
+        val result = captureScreenWithMeta(maxDim = maxDim, quality = quality)
+        return if (result != null && !result.blocked && result.base64Jpeg.isNotEmpty()) {
+            result.base64Jpeg
+        } else {
+            null
+        }
+    }
+
+    fun captureScreenWithMeta(maxDim: Int = 720, quality: Int = 68): ScreenCaptureData? {
+        val fgPackage = runCatching { rootInActiveWindow?.packageName?.toString().orEmpty() }.getOrDefault("")
+        if (BlockedApps.isBlockedAppOrPackage(fgPackage, null)) {
+            return ScreenCaptureData(
+                base64Jpeg = "",
+                width = 0,
+                height = 0,
+                packageName = fgPackage,
+                blocked = true
+            )
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return null
+        }
+
+        val latch = CountDownLatch(1)
+        var captured: ScreenCaptureData? = null
+
+        runCatching {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var hwBitmap: Bitmap? = null
+                        var softBitmap: Bitmap? = null
+                        var scaledBitmap: Bitmap? = null
+                        try {
+                            val hwBuffer = screenshot.hardwareBuffer
+                            try {
+                                hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                            } finally {
+                                hwBuffer.close()
+                            }
+                            val wrapped = hwBitmap ?: return
+                            softBitmap = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: return
+                            wrapped.recycle()
+                            hwBitmap = null
+
+                            val origW = softBitmap.width
+                            val origH = softBitmap.height
+                            val longest = max(origW, origH)
+                            val finalBmp: Bitmap
+                            if (longest > maxDim && longest > 0) {
+                                val scale = maxDim.toFloat() / longest.toFloat()
+                                val targetW = (origW * scale).roundToInt().coerceAtLeast(1)
+                                val targetH = (origH * scale).roundToInt().coerceAtLeast(1)
+                                scaledBitmap = Bitmap.createScaledBitmap(softBitmap, targetW, targetH, true)
+                                softBitmap.recycle()
+                                softBitmap = null
+                                finalBmp = scaledBitmap
+                            } else {
+                                finalBmp = softBitmap
+                            }
+
+                            val out = ByteArrayOutputStream()
+                            if (finalBmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(30, 95), out)) {
+                                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                captured = ScreenCaptureData(
+                                    base64Jpeg = b64,
+                                    width = finalBmp.width,
+                                    height = finalBmp.height,
+                                    packageName = fgPackage,
+                                    blocked = false
+                                )
+                            }
+                        } catch (_: Throwable) {
+                            // Ignore screenshot conversion errors safely.
+                        } finally {
+                            runCatching { hwBitmap?.recycle() }
+                            runCatching { softBitmap?.recycle() }
+                            runCatching { scaledBitmap?.recycle() }
+                            latch.countDown()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        latch.countDown()
+                    }
+                }
+            )
+        }.onFailure {
+            latch.countDown()
+        }
+
+        latch.await(3, TimeUnit.SECONDS)
+        return captured
+    }
 
     companion object {
         @Volatile

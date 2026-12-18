@@ -47,6 +47,7 @@ import androidx.core.content.ContextCompat
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.service.JarvisController
+import com.jarvis.assistant.service.JarvisTileService
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
 import com.jarvis.assistant.ui.settings.ApiKeyEntryView
@@ -80,6 +81,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         controller = JarvisController.getInstance(applicationContext)
         requestStartupPermissions()
+        handleTileIntent(intent)
 
         setContent {
             val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
@@ -93,7 +95,9 @@ class MainActivity : ComponentActivity() {
             val userName by controller.prefs.userNameFlow.collectAsState()
             val language by controller.prefs.languageFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
+            val webSearchEnabled by controller.prefs.webSearchEnabledFlow.collectAsState()
             val transientError by controller.transientError.collectAsState()
+            val hudToolStatus by controller.hudToolStatus.collectAsState()
 
             var route by remember { mutableStateOf(Route.HOME) }
 
@@ -124,6 +128,7 @@ class MainActivity : ComponentActivity() {
                                 wakeWordEnabled = wakeWordEnabled,
                                 hudScheme = hudScheme,
                                 transientError = transientError,
+                                toolStatus = hudToolStatus,
                                 onOrbTap = { controller.toggleManualSession() },
                                 onToggleHudTheme = {
                                     val next = if (hudScheme == HudColorScheme.STARK_CYAN) {
@@ -144,6 +149,7 @@ class MainActivity : ComponentActivity() {
                                 userName = userName,
                                 language = language,
                                 wakeWordEnabled = wakeWordEnabled,
+                                webSearchEnabled = webSearchEnabled,
                                 isDarkTheme = isDark,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
@@ -170,6 +176,9 @@ class MainActivity : ComponentActivity() {
                                 onToggleWakeWord = { enabled ->
                                     controller.prefs.setWakeWordEnabled(enabled)
                                     controller.syncWakeWordServiceState()
+                                },
+                                onToggleWebSearch = { enabled ->
+                                    controller.prefs.setWebSearchEnabled(enabled)
                                 },
                                 onToggleTheme = { dark ->
                                     controller.prefs.setDarkTheme(dark)
@@ -223,9 +232,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleTileIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         controller.syncWakeWordServiceState()
+    }
+
+    private fun handleTileIntent(intent: Intent?) {
+        if (intent?.action == JarvisTileService.ACTION_QUICK_ENGAGE) {
+            intent.action = null
+            if (!controller.isSessionActive()) {
+                controller.toggleManualSession()
+            }
+        }
     }
 
     private fun requestStartupPermissions() {

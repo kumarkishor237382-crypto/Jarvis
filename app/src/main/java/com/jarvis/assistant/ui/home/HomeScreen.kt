@@ -83,6 +83,7 @@ fun HomeScreen(
     wakeWordEnabled: Boolean,
     hudScheme: HudColorScheme,
     transientError: String?,
+    toolStatus: String? = null,
     onOrbTap: () -> Unit,
     onToggleHudTheme: () -> Unit,
     onOpenSettings: () -> Unit
@@ -146,7 +147,7 @@ fun HomeScreen(
         effectiveState == OrbState.LISTENING ->
             "AUDIO LOCK // LISTENING..."
         effectiveState == OrbState.THINKING ->
-            "NEURAL CORE // PROCESSING"
+            if (!toolStatus.isNullOrBlank() && debugState == null) toolStatus else "NEURAL CORE // PROCESSING"
         effectiveState == OrbState.SPEAKING ->
             "VOICE LINK // TRANSMITTING"
         effectiveState == OrbState.ERROR ->

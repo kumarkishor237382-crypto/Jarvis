@@ -6,6 +6,8 @@ import com.google.gson.JsonObject
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.data.memory.MemoryRepository
+import com.jarvis.assistant.service.JarvisAccessibilityService
+import com.jarvis.assistant.service.JarvisNotificationListener
 import java.util.ArrayDeque
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -21,13 +23,16 @@ class ToolDispatcher(
     context: Context,
     private val prefs: JarvisPreferences,
     private val memoryRepository: MemoryRepository,
-    private val onVoiceSwitched: (String) -> Unit
+    private val onVoiceSwitched: (String) -> Unit,
+    private val onSendImageFrame: (String) -> Unit = {},
+    private val onToolStatusChanged: (String?) -> Unit = {}
 ) {
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
 
-    private val screenInspector = ScreenInspector(context.applicationContext)
-    private val directTools = DirectTools(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val screenInspector = ScreenInspector(appContext)
+    private val directTools = DirectTools(appContext)
     private val executor = Executors.newSingleThreadExecutor()
 
     private val cancelled = AtomicBoolean(false)
@@ -50,7 +55,8 @@ class ToolDispatcher(
 
     fun isPhoneTaskTool(name: String): Boolean {
         return name in setOf(
-            "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait",
+            "inspect_screen", "look_at_screen", "tap", "tap_coordinates",
+            "type_text", "scroll", "press_key", "wait",
             "open_app", "open_url", "call_contact"
         )
     }
@@ -68,7 +74,7 @@ class ToolDispatcher(
         }
 
         val actionSig = buildRepeatSignature(name, args)
-        if (actionSig == lastActionSignature && name != "wait" && name != "inspect_screen") {
+        if (actionSig == lastActionSignature && name != "wait" && name != "inspect_screen" && name != "look_at_screen") {
             repeatCount++
             if (repeatCount >= 3) {
                 return recordAndReturn(
@@ -85,14 +91,18 @@ class ToolDispatcher(
             stepsUsed++
         }
 
+        onToolStatusChanged(hudStatusForTool(name))
+        val timeoutSec = timeoutForTool(name)
         val future = executor.submit(Callable { executeTool(name, args) })
         val result = try {
-            future.get(TOOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            future.get(timeoutSec, TimeUnit.SECONDS)
         } catch (_: TimeoutException) {
             future.cancel(true)
-            fail("timeout", "Tool '$name' timed out after 5 seconds.")
+            fail("timeout", "Tool '$name' timed out after $timeoutSec seconds.")
         } catch (t: Throwable) {
             fail("tool_error", t.message ?: "Tool execution failed.")
+        } finally {
+            onToolStatusChanged(null)
         }
 
         return recordAndReturn(name, result)
@@ -103,10 +113,17 @@ class ToolDispatcher(
     private fun executeTool(name: String, args: JsonObject): JsonObject {
         return when (name) {
             "inspect_screen" -> screenInspector.inspect()
+            "look_at_screen" -> handleLookAtScreen()
             "tap" -> screenInspector.tap(
                 number = args.int("number"),
                 label = args.str("label"),
                 mode = args.str("mode", "tap"),
+                userConfirmed = args.bool("user_confirmed", false)
+            )
+            "tap_coordinates" -> screenInspector.tapCoordinates(
+                xNorm = args.int("x", 500),
+                yNorm = args.int("y", 500),
+                reason = args.str("reason"),
                 userConfirmed = args.bool("user_confirmed", false)
             )
             "type_text" -> screenInspector.typeText(
@@ -125,12 +142,15 @@ class ToolDispatcher(
 
             "open_app" -> directTools.openApp(args.str("app_name"))
             "open_url" -> directTools.openUrl(args.str("url"))
-            "media_control" -> directTools.mediaControl(args.str("action"))
+            "control_media", "media_control" -> directTools.controlMedia(args.str("action"))
             "set_volume" -> directTools.setVolume(
                 percent = if (args.has("percent") && !args.get("percent").isJsonNull) args.int("percent") else null,
                 direction = if (args.has("direction") && !args.get("direction").isJsonNull) args.str("direction") else null
             )
+            "toggle_flashlight" -> directTools.setFlashlight(args.bool("enabled", false))
             "set_flashlight" -> directTools.setFlashlight(args.bool("on", false))
+            "get_device_status" -> directTools.getDeviceStatus()
+            "get_notifications" -> handleGetNotifications(args.str("app_filter"))
             "set_alarm" -> directTools.setAlarm(
                 hour = args.int("hour", -1),
                 minute = args.int("minute", -1),
@@ -161,6 +181,72 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    private fun handleLookAtScreen(): JsonObject {
+        val service = JarvisAccessibilityService.instance
+            ?: return fail("accessibility_disabled", "Enable phone control in Settings.")
+        val capture = service.captureScreenWithMeta(maxDim = 720, quality = 68)
+            ?: return fail("screenshot_failed", "Could not capture the current screen (requires Android 11+).")
+        if (capture.blocked) {
+            return fail("blocked_app", "Sensitive financial or credential app is blocked from screen capture.")
+        }
+        if (capture.base64Jpeg.isEmpty()) {
+            return fail("screenshot_failed", "Captured frame was empty.")
+        }
+        onSendImageFrame(capture.base64Jpeg)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("width", capture.width)
+            addProperty("height", capture.height)
+            addProperty("packageName", capture.packageName)
+            addProperty("note", "Screenshot sent to visual stream; use tap_coordinates(x, y, reason) with 0..1000 normalized coords.")
+        }
+    }
+
+    private fun handleGetNotifications(appFilter: String): JsonObject {
+        if (!JarvisNotificationListener.isEnabled(appContext)) {
+            return fail(
+                "notification_access_disabled",
+                "Enable Notification Access for Jarvis in Settings."
+            )
+        }
+        val items = JarvisNotificationListener.getRecentNotifications(appFilter = appFilter, limit = 12)
+        val arr = JsonArray()
+        for (item in items) {
+            arr.add(JsonObject().apply {
+                addProperty("app", item.appName)
+                addProperty("package", item.packageName)
+                addProperty("sender", item.title)
+                addProperty("text", item.text)
+                addProperty("timestampMs", item.timestampMs)
+            })
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("count", items.size)
+            add("notifications", arr)
+        }
+    }
+
+    private fun timeoutForTool(name: String): Long {
+        return when (name) {
+            "call_contact" -> PERMISSION_TOOL_TIMEOUT_SECONDS
+            "look_at_screen", "tap", "tap_coordinates", "type_text", "scroll", "press_key", "wait" ->
+                AUTOMATION_TIMEOUT_SECONDS
+            else -> TOOL_TIMEOUT_SECONDS
+        }
+    }
+
+    private fun hudStatusForTool(name: String): String {
+        return when (name) {
+            "look_at_screen" -> "OPTICAL.SCAN // CAPTURING"
+            "get_notifications" -> "NOTIF.SYNC // READING"
+            "inspect_screen", "tap", "tap_coordinates", "type_text", "scroll", "press_key", "wait" ->
+                "AUTO.EXEC // VERIFYING"
+            "save_memory", "search_memory" -> "MEM.CORE // SYNCING"
+            else -> "SYS.CTRL // EXECUTING"
         }
     }
 
@@ -270,6 +356,8 @@ class ToolDispatcher(
     companion object {
         private const val MAX_STEPS = 25
         private const val TOOL_TIMEOUT_SECONDS = 5L
+        private const val AUTOMATION_TIMEOUT_SECONDS = 8L
+        private const val PERMISSION_TOOL_TIMEOUT_SECONDS = 30L
         private const val MAX_AUDIT_ENTRIES = 50
     }
 }

@@ -16,6 +16,8 @@ import com.jarvis.assistant.service.JarvisAccessibilityService
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * Inspects and acts on the foreground screen using JarvisAccessibilityService's HandlerThread.
@@ -26,6 +28,7 @@ class ScreenInspector(private val context: Context) {
         val index: Int,
         val role: String,
         val label: String,
+        val viewId: String,
         val flags: String,
         val position: String,
         val bounds: Rect,
@@ -102,15 +105,76 @@ class ScreenInspector(private val context: Context) {
         }
 
         val longPress = mode.equals("long_press", ignoreCase = true)
-        val acted = runOnServiceThread(service) {
+        var acted = runOnServiceThread(service) {
             performTapOnNode(service, target, longPress)
         } ?: false
-
         if (!acted) {
-            return errorJson("tap_failed", "Could not tap '${target.label}'.")
+            Thread.sleep(RETRY_DELAY_MS)
+            acted = runOnServiceThread(service) {
+                performTapOnNode(service, target, longPress)
+            } ?: false
         }
 
-        return settleAndRespond(service, prev.signature)
+        if (!acted) {
+            return errorJson("tap_failed", "Could not tap '${target.label}'. Consider look_at_screen.")
+        }
+
+        return settleAndRespond(service, prev.packageName, prev.signature)
+    }
+
+    fun tapCoordinates(
+        xNorm: Int,
+        yNorm: Int,
+        reason: String,
+        userConfirmed: Boolean
+    ): JsonObject {
+        val service = JarvisAccessibilityService.instance
+            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+
+        val snap = runOnServiceThread(service) { captureSnapshot(service) }
+        val fgPkg = snap?.packageName ?: runCatching {
+            service.rootInActiveWindow?.packageName?.toString().orEmpty()
+        }.getOrDefault("")
+        val fgApp = snap?.appName ?: resolveAppLabel(fgPkg)
+
+        if (BlockedApps.isBlockedAppOrPackage(fgPkg, fgApp)) {
+            return errorJson("blocked_app", "Sensitive financial or credential app is blocked.")
+        }
+
+        if (BlockedApps.isRiskyTapLabel(reason) && !userConfirmed) {
+            return errorJson(
+                "needs_confirmation",
+                "Ask the user to confirm '$reason' before passing user_confirmed=true."
+            )
+        }
+
+        val metrics = context.resources.displayMetrics
+        val w = metrics.widthPixels.coerceAtLeast(1)
+        val h = metrics.heightPixels.coerceAtLeast(1)
+        val px = ((xNorm.coerceIn(0, 1000) / 1000f) * w).coerceIn(1f, (w - 1).toFloat())
+        val py = ((yNorm.coerceIn(0, 1000) / 1000f) * h).coerceIn(1f, (h - 1).toFloat())
+
+        // Also guard if a visible accessibility node under (px, py) has a risky label.
+        val hitElement = snap?.elements?.firstOrNull { el ->
+            el.bounds.contains(px.toInt(), py.toInt()) && BlockedApps.isRiskyTapLabel(el.label)
+        }
+        if (hitElement != null && !userConfirmed) {
+            return errorJson(
+                "needs_confirmation",
+                "Ask the user to confirm '${hitElement.label}' before passing user_confirmed=true."
+            )
+        }
+
+        val path = Path().apply { moveTo(px, py) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            .build()
+        val acted = dispatchGestureAndWait(service, gesture)
+        if (!acted) {
+            return errorJson("tap_failed", "Could not tap coordinates ($xNorm, $yNorm).")
+        }
+
+        return settleAndRespond(service, fgPkg, snap?.signature.orEmpty())
     }
 
     fun typeText(
@@ -148,15 +212,21 @@ class ScreenInspector(private val context: Context) {
             return errorJson("blocked_text", "Typing passwords, PINs, or payment card numbers is blocked.")
         }
 
-        val acted = runOnServiceThread(service) {
+        var acted = runOnServiceThread(service) {
             performTypeOnNode(service, target, text, submit, clearFirst)
         } ?: false
-
         if (!acted) {
-            return errorJson("type_failed", "Could not type into '${target.label}'.")
+            Thread.sleep(RETRY_DELAY_MS)
+            acted = runOnServiceThread(service) {
+                performTypeOnNode(service, target, text, submit, clearFirst)
+            } ?: false
         }
 
-        return settleAndRespond(service, prev.signature)
+        if (!acted) {
+            return errorJson("type_failed", "Could not type into '${target.label}'. Consider look_at_screen.")
+        }
+
+        return settleAndRespond(service, prev.packageName, prev.signature)
     }
 
     fun scroll(direction: String, amount: String): JsonObject {
@@ -178,7 +248,7 @@ class ScreenInspector(private val context: Context) {
             return errorJson("scroll_failed", "Nothing scrollable in direction $direction.")
         }
 
-        return settleAndRespond(service, pre.signature)
+        return settleAndRespond(service, pre.packageName, pre.signature)
     }
 
     fun pressKey(key: String): JsonObject {
@@ -186,6 +256,7 @@ class ScreenInspector(private val context: Context) {
             ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
+        val prePkg = pre?.packageName.orEmpty()
         val preSig = pre?.signature.orEmpty()
 
         val acted = runOnServiceThread(service) {
@@ -210,7 +281,7 @@ class ScreenInspector(private val context: Context) {
             return errorJson("press_key_failed", "Unsupported or failed key: $key")
         }
 
-        return settleAndRespond(service, preSig)
+        return settleAndRespond(service, prePkg, preSig)
     }
 
     fun waitAndInspect(ms: Long): JsonObject {
@@ -238,28 +309,30 @@ class ScreenInspector(private val context: Context) {
         )
     }
 
-    private fun settleAndRespond(service: JarvisAccessibilityService, prevSig: String): JsonObject {
-        Thread.sleep(300L)
-        val deadline = System.currentTimeMillis() + 1500L
-        var stableSince = System.currentTimeMillis()
-        var lastSeenSig = ""
+    private fun settleAndRespond(
+        service: JarvisAccessibilityService,
+        prevPkg: String,
+        prevSig: String
+    ): JsonObject {
+        val deadline = System.currentTimeMillis() + SETTLE_TIMEOUT_MS
         var latestSnap: ScreenSnapshot? = null
-        var stillChanging = false
+        var detectedChange = false
 
         while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(POLL_INTERVAL_MS)
             val snap = runOnServiceThread(service) { captureSnapshot(service) }
             if (snap != null) {
                 latestSnap = snap
-                if (snap.signature != lastSeenSig) {
-                    lastSeenSig = snap.signature
-                    stableSince = System.currentTimeMillis()
-                    stillChanging = true
-                } else if (System.currentTimeMillis() - stableSince >= 250L) {
-                    stillChanging = false
+                if (snap.packageName != prevPkg || snap.signature != prevSig) {
+                    detectedChange = true
+                    // One quick follow-up check so mid-transition frames finish settling.
+                    Thread.sleep(POLL_INTERVAL_MS)
+                    runOnServiceThread(service) { captureSnapshot(service) }?.let { settled ->
+                        latestSnap = settled
+                    }
                     break
                 }
             }
-            Thread.sleep(100L)
         }
 
         val finalSnap = latestSnap ?: return errorJson("no_screen", "Active window lost.")
@@ -269,11 +342,12 @@ class ScreenInspector(private val context: Context) {
         }
 
         lastSnapshot = finalSnap
+        val changed = detectedChange || finalSnap.packageName != prevPkg || finalSnap.signature != prevSig
         return snapshotToJson(
             finalSnap,
             ok = true,
-            screenChanged = finalSnap.signature != prevSig,
-            loading = finalSnap.hasProgressBar || stillChanging
+            screenChanged = changed,
+            loading = finalSnap.hasProgressBar
         )
     }
 
@@ -355,6 +429,7 @@ class ScreenInspector(private val context: Context) {
                         index = elements.size + 1,
                         role = role,
                         label = label,
+                        viewId = node.viewIdResourceName.orEmpty(),
                         flags = flags,
                         position = pos,
                         bounds = rect,
@@ -417,7 +492,7 @@ class ScreenInspector(private val context: Context) {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
             .build()
-        return service.dispatchGesture(gesture, null, null)
+        return dispatchGestureAndWait(service, gesture)
     }
 
     private fun performTypeOnNode(
@@ -485,7 +560,34 @@ class ScreenInspector(private val context: Context) {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
             .build()
-        return service.dispatchGesture(gesture, null, null)
+        return dispatchGestureAndWait(service, gesture)
+    }
+
+    private fun dispatchGestureAndWait(
+        service: JarvisAccessibilityService,
+        gesture: GestureDescription,
+        timeoutMs: Long = GESTURE_TIMEOUT_MS
+    ): Boolean {
+        val latch = CountDownLatch(1)
+        val completed = AtomicBoolean(false)
+        val dispatched = service.dispatchGesture(
+            gesture,
+            object : AccessibilityService.GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    completed.set(true)
+                    latch.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    completed.set(false)
+                    latch.countDown()
+                }
+            },
+            null
+        )
+        if (!dispatched) return false
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return completed.get()
     }
 
     private fun findMatchingNode(
@@ -493,16 +595,74 @@ class ScreenInspector(private val context: Context) {
         target: InspectedElement
     ): AccessibilityNodeInfo? {
         if (node == null) return null
+        // Pass 1: Exact bounds match
+        findExactBoundsNode(node, target.bounds)?.let { return it }
+
+        // Pass 2: Fuzzy fallback by label or viewId + nearest center point
+        val targetCx = target.bounds.centerX()
+        val targetCy = target.bounds.centerY()
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestDistSq = Long.MAX_VALUE
+
+        fun searchFuzzy(current: AccessibilityNodeInfo?) {
+            if (current == null || !current.isVisibleToUser) return
+            val rect = Rect()
+            current.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                val idMatches = target.viewId.isNotEmpty() &&
+                    current.viewIdResourceName == target.viewId
+                val nodeLabel = extractCombinedLabel(current)
+                val labelMatches = target.label != "(no label)" &&
+                    nodeLabel.isNotEmpty() &&
+                    labelsMatch(target.label, nodeLabel.take(60))
+
+                if (idMatches || labelMatches) {
+                    val dx = (rect.centerX() - targetCx).toLong()
+                    val dy = (rect.centerY() - targetCy).toLong()
+                    val distSq = dx * dx + dy * dy
+                    if (distSq < bestDistSq) {
+                        bestDistSq = distSq
+                        bestNode = current
+                    }
+                }
+            }
+            for (i in 0 until current.childCount) {
+                searchFuzzy(current.getChild(i))
+            }
+        }
+
+        searchFuzzy(node)
+        return bestNode
+    }
+
+    private fun findExactBoundsNode(
+        node: AccessibilityNodeInfo?,
+        targetBounds: Rect
+    ): AccessibilityNodeInfo? {
+        if (node == null) return null
         val rect = Rect()
         node.getBoundsInScreen(rect)
-        if (rect == target.bounds) {
-            return node
-        }
+        if (rect == targetBounds) return node
         for (i in 0 until node.childCount) {
-            val found = findMatchingNode(node.getChild(i), target)
+            val found = findExactBoundsNode(node.getChild(i), targetBounds)
             if (found != null) return found
         }
         return null
+    }
+
+    private fun extractCombinedLabel(node: AccessibilityNodeInfo): String {
+        val rawText = node.text?.toString().orEmpty()
+        val rawDesc = node.contentDescription?.toString().orEmpty()
+        val rawHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            node.hintText?.toString().orEmpty()
+        } else {
+            ""
+        }
+        return rawText.ifBlank { rawDesc }.ifBlank { rawHint }
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .replace(Regex("""\s+"""), " ")
+            .trim()
     }
 
     private fun findFirstScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -529,7 +689,7 @@ class ScreenInspector(private val context: Context) {
             result = runCatching { block() }.getOrNull()
             latch.countDown()
         }
-        latch.await(2, TimeUnit.SECONDS)
+        latch.await(3, TimeUnit.SECONDS)
         return result
     }
 
@@ -556,6 +716,9 @@ class ScreenInspector(private val context: Context) {
             addProperty("title", snap.title)
             addProperty("keyboard_open", snap.keyboardOpen)
             addProperty("loading", loading)
+            if (!screenChanged) {
+                addProperty("hint", "consider look_at_screen")
+            }
             addProperty("elements", sb.toString().trimEnd())
         }
     }
@@ -638,5 +801,9 @@ class ScreenInspector(private val context: Context) {
 
     companion object {
         private const val MAX_ELEMENTS = 60
+        private const val POLL_INTERVAL_MS = 120L
+        private const val SETTLE_TIMEOUT_MS = 900L
+        private const val RETRY_DELAY_MS = 120L
+        private const val GESTURE_TIMEOUT_MS = 1500L
     }
 }

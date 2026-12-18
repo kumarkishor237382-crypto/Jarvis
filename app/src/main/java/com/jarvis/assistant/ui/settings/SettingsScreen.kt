@@ -1,5 +1,7 @@
 package com.jarvis.assistant.ui.settings
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +39,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.service.JarvisAccessibilityService
+import com.jarvis.assistant.service.JarvisNotificationListener
 import com.jarvis.assistant.ui.theme.JarvisTypography
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 
@@ -52,6 +55,7 @@ fun SettingsScreen(
     userName: String,
     language: String,
     wakeWordEnabled: Boolean,
+    webSearchEnabled: Boolean,
     isDarkTheme: Boolean,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
@@ -61,6 +65,7 @@ fun SettingsScreen(
     onSaveUserName: (String) -> Unit,
     onCycleLanguage: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
+    onToggleWebSearch: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onOpenPhoneControlExplainer: () -> Unit
 ) {
@@ -71,6 +76,9 @@ fun SettingsScreen(
     var accessibilityOn by remember {
         mutableStateOf(JarvisAccessibilityService.isEnabled(context))
     }
+    var notificationAccessOn by remember {
+        mutableStateOf(JarvisNotificationListener.isEnabled(context))
+    }
     var editingName by remember { mutableStateOf(false) }
     var draftName by remember(userName) { mutableStateOf(userName) }
 
@@ -78,6 +86,7 @@ fun SettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 accessibilityOn = JarvisAccessibilityService.isEnabled(context)
+                notificationAccessOn = JarvisNotificationListener.isEnabled(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -190,7 +199,31 @@ fun SettingsScreen(
                 }
                 HairlineDivider()
 
-                // Row 5 - user name
+                // Row 6 - live web search
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onToggleWebSearch(!webSearchEnabled) }
+                        .padding(vertical = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Web Search",
+                        style = JarvisTypography.bodyLight,
+                        color = palette.primary
+                    )
+                    MonochromeSwitch(
+                        checked = webSearchEnabled,
+                        onCheckedChange = onToggleWebSearch
+                    )
+                }
+                HairlineDivider()
+
+                // Row 7 - user name
                 SettingsActionRow(
                     label = "your name",
                     value = userName.ifBlank { "not set" },
@@ -217,12 +250,26 @@ fun SettingsScreen(
                 )
                 HairlineDivider()
 
-                // Row 8 - phone control
+                // Row 9 - phone control
                 SettingsActionRow(
                     label = "phone control",
                     value = if (accessibilityOn) "on" else "off",
                     valueColor = if (accessibilityOn) palette.accentCyan else palette.secondary,
                     onClick = onOpenPhoneControlExplainer
+                )
+                HairlineDivider()
+
+                // Row 10 - notification access
+                SettingsActionRow(
+                    label = "Notification Access",
+                    value = if (notificationAccessOn) "on" else "off",
+                    valueColor = if (notificationAccessOn) palette.accentCyan else palette.secondary,
+                    onClick = {
+                        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { context.startActivity(intent) }
+                    }
                 )
                 HairlineDivider()
             }

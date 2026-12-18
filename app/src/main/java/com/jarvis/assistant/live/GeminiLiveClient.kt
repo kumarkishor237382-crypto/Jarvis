@@ -56,6 +56,7 @@ class GeminiLiveClient(
         voiceName: String,
         systemInstruction: String,
         includeTools: Boolean,
+        enableWebSearch: Boolean = false,
         listener: Listener
     ) {
         val url = "${JarvisConstants.GEMINI_WS_ENDPOINT}?key=$apiKey"
@@ -66,7 +67,13 @@ class GeminiLiveClient(
         val ws = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
                 if (webSocket !== ws) return
-                val setupPayload = buildSetupPayload(normalizedModel, voiceName, systemInstruction, includeTools)
+                val setupPayload = buildSetupPayload(
+                    model = normalizedModel,
+                    voiceName = voiceName,
+                    systemInstructionText = systemInstruction,
+                    includeTools = includeTools,
+                    enableWebSearch = enableWebSearch
+                )
                 ws.send(gson.toJson(setupPayload))
             }
 
@@ -122,6 +129,26 @@ class GeminiLiveClient(
             } finally {
                 pendingAudioFrames.decrementAndGet()
             }
+        }
+    }
+
+    fun sendImageFrame(base64Jpeg: String) {
+        val ws = webSocket ?: return
+        if (base64Jpeg.isBlank()) return
+        sendExecutor.execute {
+            if (webSocket !== ws) return@execute
+            val chunk = JsonObject().apply {
+                addProperty("mimeType", "image/jpeg")
+                addProperty("data", base64Jpeg)
+            }
+            val mediaChunks = JsonArray().apply { add(chunk) }
+            val realtimeInput = JsonObject().apply {
+                add("mediaChunks", mediaChunks)
+            }
+            val root = JsonObject().apply {
+                add("realtimeInput", realtimeInput)
+            }
+            ws.send(gson.toJson(root))
         }
     }
 
@@ -249,7 +276,8 @@ class GeminiLiveClient(
         model: String,
         voiceName: String,
         systemInstructionText: String,
-        includeTools: Boolean
+        includeTools: Boolean,
+        enableWebSearch: Boolean
     ): JsonObject {
         val prebuilt = JsonObject().apply { addProperty("voiceName", voiceName) }
         val voiceConfig = JsonObject().apply { add("prebuiltVoiceConfig", prebuilt) }
@@ -278,10 +306,17 @@ class GeminiLiveClient(
             })
             add("inputAudioTranscription", JsonObject())
             if (includeTools) {
-                val toolEntry = JsonObject().apply {
-                    add("functionDeclarations", ToolDeclarations.buildFunctionDeclarations())
+                val toolsArr = JsonArray().apply {
+                    add(JsonObject().apply {
+                        add("functionDeclarations", ToolDeclarations.buildFunctionDeclarations())
+                    })
+                    if (enableWebSearch) {
+                        add(JsonObject().apply {
+                            add("googleSearch", JsonObject())
+                        })
+                    }
                 }
-                add("tools", JsonArray().apply { add(toolEntry) })
+                add("tools", toolsArr)
             }
         }
 

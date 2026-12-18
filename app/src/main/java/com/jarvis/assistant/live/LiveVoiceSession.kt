@@ -147,6 +147,11 @@ class LiveVoiceSession(
         pendingVoiceReconnect.set(true)
     }
 
+    fun sendImageFrame(base64Jpeg: String) {
+        if (!active.get()) return
+        client?.sendImageFrame(base64Jpeg)
+    }
+
     private fun handleCapturedMicChunk(pcm: ByteArray) {
         val activeClient: GeminiLiveClient?
         synchronized(audioLock) {
@@ -205,6 +210,7 @@ class LiveVoiceSession(
             voiceName = selectedVoice,
             systemInstruction = prompt,
             includeTools = true,
+            enableWebSearch = prefs.isWebSearchEnabled(),
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
                     if (!active.get() || client !== newClient) return

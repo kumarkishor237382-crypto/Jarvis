@@ -3,11 +3,15 @@ package com.jarvis.assistant.tools
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.ContactsContract
@@ -78,6 +82,17 @@ class DirectTools(private val context: Context) {
         }
     }
 
+    fun controlMedia(action: String): JsonObject {
+        val normalized = action.lowercase().trim()
+        return when (normalized) {
+            "volume_up" -> setVolume(percent = null, direction = "up")
+            "volume_down" -> setVolume(percent = null, direction = "down")
+            "mute" -> setVolume(percent = null, direction = "mute")
+            "unmute" -> setVolume(percent = null, direction = "unmute")
+            else -> mediaControl(normalized)
+        }
+    }
+
     fun mediaControl(action: String): JsonObject {
         val keyCode = when (action.lowercase().trim()) {
             "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
@@ -93,6 +108,56 @@ class DirectTools(private val context: Context) {
         audioManager.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0))
         audioManager.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0))
         return ok("Media $action sent")
+    }
+
+    fun getDeviceStatus(): JsonObject {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        var batteryPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        var isCharging = bm?.isCharging ?: false
+
+        runCatching {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (intent != null) {
+                if (batteryPct !in 0..100) {
+                    val lvl = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                    if (lvl >= 0 && scale > 0) {
+                        batteryPct = ((lvl * 100f) / scale).toInt().coerceIn(0, 100)
+                    }
+                }
+                val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                if (status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+                ) {
+                    isCharging = true
+                }
+            }
+        }
+
+        var connected = false
+        var networkType = "none"
+        runCatching {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val network = cm?.activeNetwork
+            val caps = if (network != null) cm.getNetworkCapabilities(network) else null
+            if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                connected = true
+                networkType = when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                    else -> "other"
+                }
+            }
+        }
+
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("battery_percent", batteryPct)
+            addProperty("charging", isCharging)
+            addProperty("network_connected", connected)
+            addProperty("network_type", networkType)
+        }
     }
 
     fun setVolume(percent: Int?, direction: String?): JsonObject {
