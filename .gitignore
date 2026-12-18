@@ -1,0 +1,10 @@
+local.properties
+.gravitas/
+*.jks
+*.keystore
+build/
+.gradle/
+app/build/
+.idea/
+*.iml
+.DS_Store
