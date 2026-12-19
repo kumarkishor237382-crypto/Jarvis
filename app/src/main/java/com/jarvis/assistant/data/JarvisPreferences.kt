@@ -49,6 +49,9 @@ class JarvisPreferences(context: Context) {
     private val _webSearchEnabledFlow = MutableStateFlow(isWebSearchEnabled())
     val webSearchEnabledFlow: StateFlow<Boolean> = _webSearchEnabledFlow.asStateFlow()
 
+    private val _floatingOrbEnabledFlow = MutableStateFlow(isFloatingOrbEnabled())
+    val floatingOrbEnabledFlow: StateFlow<Boolean> = _floatingOrbEnabledFlow.asStateFlow()
+
     private val _isDarkThemeFlow = MutableStateFlow(isDarkTheme())
     val isDarkThemeFlow: StateFlow<Boolean> = _isDarkThemeFlow.asStateFlow()
 
@@ -123,6 +126,13 @@ class JarvisPreferences(context: Context) {
         _webSearchEnabledFlow.value = enabled
     }
 
+    fun isFloatingOrbEnabled(): Boolean = prefs.getBoolean(KEY_FLOATING_ORB, false)
+
+    fun setFloatingOrbEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FLOATING_ORB, enabled).apply()
+        _floatingOrbEnabledFlow.value = enabled
+    }
+
     fun isDarkTheme(): Boolean = prefs.getBoolean(KEY_DARK_THEME, true)
 
     fun setDarkTheme(isDark: Boolean) {
@@ -184,6 +194,7 @@ class JarvisPreferences(context: Context) {
         private const val KEY_MODEL = "selected_live_model"
         private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_WEB_SEARCH = "web_search_enabled"
+        private const val KEY_FLOATING_ORB = "floating_orb_enabled"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_HUD_THEME = "hud_color_scheme"
         private const val KEY_USER_NAME = "user_name"

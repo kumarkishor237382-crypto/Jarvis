@@ -22,12 +22,20 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CutCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -47,16 +55,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.HudColorScheme
+import com.jarvis.assistant.data.InputMode
 import com.jarvis.assistant.data.JarvisConstants
+import com.jarvis.assistant.live.TranscriptEntry
+import com.jarvis.assistant.live.TranscriptSpeaker
 import com.jarvis.assistant.ui.orb.JarvisOrb
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.ui.theme.JarvisTypography
@@ -84,8 +97,15 @@ fun HomeScreen(
     hudScheme: HudColorScheme,
     transientError: String?,
     toolStatus: String? = null,
+    inputMode: InputMode = InputMode.VOICE,
+    silentOutput: Boolean = false,
+    transcript: List<TranscriptEntry> = emptyList(),
     onOrbTap: () -> Unit,
     onToggleHudTheme: () -> Unit,
+    onToggleInputMode: () -> Unit = {},
+    onToggleSilentOutput: () -> Unit = {},
+    onSendTextCommand: (String) -> Unit = {},
+    onClearTranscript: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
@@ -95,6 +115,8 @@ fun HomeScreen(
     var debugState by remember { mutableStateOf<OrbState?>(null) }
     var debugAudio by remember { mutableFloatStateOf(0.45f) }
     var pulseEnabled by remember { mutableStateOf(true) }
+    var transcriptExpanded by remember { mutableStateOf(true) }
+    var textDraft by remember { mutableStateOf("") }
 
     var clockText by remember { mutableStateOf(formatClockNow()) }
     LaunchedEffect(Unit) {
@@ -145,7 +167,7 @@ fun HomeScreen(
         effectiveState == OrbState.STANDBY ->
             "STANDBY // SAY \"WAKE UP JARVIS\""
         effectiveState == OrbState.LISTENING ->
-            "AUDIO LOCK // LISTENING..."
+            if (inputMode == InputMode.TEXT) "TEXT LINK // READY" else "AUDIO LOCK // LISTENING..."
         effectiveState == OrbState.THINKING ->
             if (!toolStatus.isNullOrBlank() && debugState == null) toolStatus else "NEURAL CORE // PROCESSING"
         effectiveState == OrbState.SPEAKING ->
@@ -188,6 +210,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
+                .imePadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             CornerTargetingBrackets(
@@ -248,7 +271,19 @@ fun HomeScreen(
                         onAudioChange = { debugAudio = it },
                         onTogglePulse = { pulseEnabled = !pulseEnabled }
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                // Live Translucent HUD Transcript Feed
+                if (transcript.isNotEmpty()) {
+                    LiveTranscriptFeed(
+                        entries = transcript,
+                        expanded = transcriptExpanded,
+                        accentColor = stateAccent,
+                        onToggleExpand = { transcriptExpanded = !transcriptExpanded },
+                        onClear = onClearTranscript
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
 
                 // Bottom Tactical Console
@@ -258,6 +293,19 @@ fun HomeScreen(
                     audioLevel = effectiveAudio,
                     isSessionActive = effectiveState != OrbState.STANDBY,
                     hudScheme = hudScheme,
+                    inputMode = inputMode,
+                    silentOutput = silentOutput,
+                    textDraft = textDraft,
+                    onTextDraftChange = { textDraft = it },
+                    onSendText = {
+                        val trimmed = textDraft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onSendTextCommand(trimmed)
+                            textDraft = ""
+                        }
+                    },
+                    onToggleInputMode = onToggleInputMode,
+                    onToggleSilentOutput = onToggleSilentOutput,
                     onHeaderLongPress = {
                         debugVisible = !debugVisible
                         if (!debugVisible) debugState = null
@@ -469,6 +517,101 @@ private fun TelemetryTag(text: String, color: Color) {
     }
 }
 
+@Composable
+private fun LiveTranscriptFeed(
+    entries: List<TranscriptEntry>,
+    expanded: Boolean,
+    accentColor: Color,
+    onToggleExpand: () -> Unit,
+    onClear: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val listState = rememberLazyListState()
+    val shape = CutCornerShape(6.dp)
+
+    LaunchedEffect(entries.size, entries.lastOrNull()?.text) {
+        if (expanded && entries.isNotEmpty()) {
+            listState.animateScrollToItem(entries.lastIndex)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.surface.copy(alpha = 0.72f))
+            .border(1.dp, palette.gridBorder, shape)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (expanded) "TRANSCRIPT [${entries.size}] • HIDE" else "TRANSCRIPT [${entries.size}] • SHOW",
+                style = JarvisTypography.hudTelemetry.copy(fontSize = 9.sp),
+                color = accentColor.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onToggleExpand
+                    )
+                    .padding(vertical = 2.dp)
+            )
+            Text(
+                text = "CLEAR",
+                style = JarvisTypography.hudTelemetry.copy(fontSize = 9.sp),
+                color = palette.secondary,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClear
+                    )
+                    .padding(vertical = 2.dp)
+            )
+        }
+
+        if (expanded) {
+            Spacer(modifier = Modifier.height(4.dp))
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 126.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                items(entries, key = { it.id }) { entry ->
+                    val isUser = entry.speaker == TranscriptSpeaker.USER
+                    val prefix = if (isUser) "YOU > " else "JRV > "
+                    val prefixColor = if (isUser) palette.highlight else palette.accentCyan
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = prefix,
+                            style = JarvisTypography.hudTelemetry.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = prefixColor
+                        )
+                        Text(
+                            text = entry.text,
+                            style = JarvisTypography.hudTelemetry.copy(
+                                fontSize = 10.sp,
+                                letterSpacing = 0.4.sp
+                            ),
+                            color = if (isUser) palette.primary else palette.secondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TacticalConsolePanel(
@@ -477,6 +620,13 @@ private fun TacticalConsolePanel(
     audioLevel: Float,
     isSessionActive: Boolean,
     hudScheme: HudColorScheme,
+    inputMode: InputMode,
+    silentOutput: Boolean,
+    textDraft: String,
+    onTextDraftChange: (String) -> Unit,
+    onSendText: () -> Unit,
+    onToggleInputMode: () -> Unit,
+    onToggleSilentOutput: () -> Unit,
     onHeaderLongPress: () -> Unit,
     onToggleSession: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -506,34 +656,126 @@ private fun TacticalConsolePanel(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            Text(
-                text = headerText,
-                style = JarvisTypography.hudTelemetry.copy(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.5.sp
-                ),
-                color = stateAccent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                        onLongClick = onHeaderLongPress
-                    )
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = headerText,
+                    style = JarvisTypography.hudTelemetry.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.3.sp
+                    ),
+                    color = stateAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .combinedClickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                            onLongClick = onHeaderLongPress
+                        )
+                )
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Voice / Text toggle pill
+                    MiniIconPill(
+                        label = if (inputMode == InputMode.TEXT) "TXT" else "MIC",
+                        color = if (inputMode == InputMode.TEXT) palette.highlight else palette.accentCyan,
+                        onClick = onToggleInputMode
+                    ) { color ->
+                        if (inputMode == InputMode.TEXT) {
+                            KeyboardVectorIcon(color)
+                        } else {
+                            MicVectorIcon(color)
+                        }
+                    }
+
+                    // Speaker Mute toggle pill
+                    MiniIconPill(
+                        label = if (silentOutput) "MUTE" else "SPK",
+                        color = if (silentOutput) palette.accentAlert else palette.secondary,
+                        onClick = onToggleSilentOutput
+                    ) { color ->
+                        SpeakerVectorIcon(color = color, muted = silentOutput)
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 20-bar segmented LED audio-level meter
-            SegmentedAudioMeter(
-                level = audioLevel,
-                activeColor = stateAccent,
-                inactiveColor = palette.divider
-            )
+            if (inputMode == InputMode.TEXT) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, palette.gridBorder, CutCornerShape(6.dp))
+                        .background(palette.background.copy(alpha = 0.65f), CutCornerShape(6.dp))
+                        .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (textDraft.isEmpty()) {
+                            Text(
+                                text = "ENTER COMMAND...",
+                                style = JarvisTypography.hudTelemetry.copy(
+                                    fontSize = 11.sp,
+                                    letterSpacing = 1.0.sp
+                                ),
+                                color = palette.secondary.copy(alpha = 0.7f)
+                            )
+                        }
+                        BasicTextField(
+                            value = textDraft,
+                            onValueChange = onTextDraftChange,
+                            singleLine = true,
+                            textStyle = JarvisTypography.hudTelemetry.copy(
+                                fontSize = 12.sp,
+                                letterSpacing = 0.5.sp,
+                                color = palette.primary
+                            ),
+                            cursorBrush = SolidColor(palette.accentCyan),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { onSendText() }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(CutCornerShape(4.dp))
+                            .background(palette.accentCyan.copy(alpha = 0.18f))
+                            .border(1.dp, palette.accentCyan.copy(alpha = 0.75f), CutCornerShape(4.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onSendText
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "↵",
+                            style = JarvisTypography.hudTelemetry.copy(
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = palette.primary
+                        )
+                    }
+                }
+            } else {
+                // 20-bar segmented LED audio-level meter
+                SegmentedAudioMeter(
+                    level = audioLevel,
+                    activeColor = stateAccent,
+                    inactiveColor = palette.divider
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -568,6 +810,92 @@ private fun TacticalConsolePanel(
                     icon = { color -> GearVectorIcon(color) }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniIconPill(
+    label: String,
+    color: Color,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val shape = CutCornerShape(4.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(palette.background.copy(alpha = 0.6f))
+            .border(1.dp, color.copy(alpha = 0.5f), shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        icon(color)
+        Text(
+            text = label,
+            style = JarvisTypography.hudTelemetry.copy(
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = color
+        )
+    }
+}
+
+@Composable
+private fun KeyboardVectorIcon(color: Color) {
+    Canvas(modifier = Modifier.size(11.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.2.dp.toPx()
+        drawRect(
+            color = color,
+            topLeft = Offset(w * 0.08f, h * 0.22f),
+            size = androidx.compose.ui.geometry.Size(w * 0.84f, h * 0.58f),
+            style = Stroke(width = stroke)
+        )
+        drawLine(color, Offset(w * 0.24f, h * 0.44f), Offset(w * 0.40f, h * 0.44f), stroke)
+        drawLine(color, Offset(w * 0.54f, h * 0.44f), Offset(w * 0.76f, h * 0.44f), stroke)
+        drawLine(color, Offset(w * 0.28f, h * 0.64f), Offset(w * 0.72f, h * 0.64f), stroke)
+    }
+}
+
+@Composable
+private fun SpeakerVectorIcon(color: Color, muted: Boolean) {
+    val path = remember { Path() }
+    Canvas(modifier = Modifier.size(11.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.2.dp.toPx()
+        path.rewind()
+        path.moveTo(w * 0.10f, h * 0.38f)
+        path.lineTo(w * 0.32f, h * 0.38f)
+        path.lineTo(w * 0.56f, h * 0.16f)
+        path.lineTo(w * 0.56f, h * 0.84f)
+        path.lineTo(w * 0.32f, h * 0.62f)
+        path.lineTo(w * 0.10f, h * 0.62f)
+        path.close()
+        drawPath(path = path, color = color, style = Stroke(width = stroke))
+        if (muted) {
+            drawLine(color, Offset(w * 0.68f, h * 0.30f), Offset(w * 0.94f, h * 0.70f), stroke, StrokeCap.Round)
+            drawLine(color, Offset(w * 0.94f, h * 0.30f), Offset(w * 0.68f, h * 0.70f), stroke, StrokeCap.Round)
+        } else {
+            drawArc(
+                color = color,
+                startAngle = -45f,
+                sweepAngle = 90f,
+                useCenter = false,
+                topLeft = Offset(w * 0.50f, h * 0.24f),
+                size = androidx.compose.ui.geometry.Size(w * 0.40f, h * 0.52f),
+                style = Stroke(width = stroke, cap = StrokeCap.Round)
+            )
         }
     }
 }

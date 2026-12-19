@@ -35,6 +35,8 @@ class GeminiLiveClient(
         fun onInterrupted()
         fun onTurnComplete()
         fun onInputTranscription(text: String)
+        fun onOutputTranscription(text: String) {}
+        fun onModelText(text: String) {}
         fun onToolCalls(calls: List<FunctionCallItem>)
         fun onGoAway()
         fun onClosed(code: Int, reason: String)
@@ -152,6 +154,18 @@ class GeminiLiveClient(
         }
     }
 
+    fun sendAudioStreamEnd() {
+        val ws = webSocket ?: return
+        sendExecutor.execute {
+            if (webSocket !== ws) return@execute
+            ws.send("""{"realtimeInput":{"audioStreamEnd":true}}""")
+        }
+    }
+
+    fun sendTextMessage(text: String) {
+        sendClientUserText(text)
+    }
+
     fun sendClientUserText(text: String) {
         val ws = webSocket ?: return
         sendExecutor.execute {
@@ -233,6 +247,12 @@ class GeminiLiveClient(
                     listener.onInputTranscription(txt)
                 }
             }
+            if (sc.has("outputTranscription")) {
+                val txt = sc.getAsJsonObject("outputTranscription").get("text")?.asString.orEmpty()
+                if (txt.isNotBlank()) {
+                    listener.onOutputTranscription(txt)
+                }
+            }
             if (sc.has("modelTurn")) {
                 val modelTurn = sc.getAsJsonObject("modelTurn")
                 val parts = modelTurn.getAsJsonArray("parts")
@@ -246,6 +266,15 @@ class GeminiLiveClient(
                             if (mime.startsWith("audio/pcm") && data.isNotEmpty()) {
                                 val decoded = Base64.decode(data, Base64.DEFAULT)
                                 listener.onAudioChunk(decoded)
+                            }
+                        }
+                        if (partObj.has("text")) {
+                            val isThought = partObj.get("thought")?.asBoolean ?: false
+                            if (!isThought) {
+                                val txt = partObj.get("text")?.asString.orEmpty()
+                                if (txt.isNotBlank()) {
+                                    listener.onModelText(txt)
+                                }
                             }
                         }
                     }
@@ -305,6 +334,7 @@ class GeminiLiveClient(
                 add("automaticActivityDetection", vad)
             })
             add("inputAudioTranscription", JsonObject())
+            add("outputAudioTranscription", JsonObject())
             if (includeTools) {
                 val toolsArr = JsonArray().apply {
                     add(JsonObject().apply {

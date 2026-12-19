@@ -11,6 +11,9 @@ interface MemoryDao {
     @Query("SELECT * FROM memories ORDER BY importance DESC, updatedAt DESC LIMIT :limit")
     fun getTopMemories(limit: Int = 12): List<MemoryEntity>
 
+    @Query("SELECT * FROM memories ORDER BY importance DESC, updatedAt DESC")
+    fun getAllMemories(): List<MemoryEntity>
+
     @Query(
         "SELECT * FROM memories " +
             "WHERE content LIKE '%' || :query || '%' " +
@@ -28,4 +31,7 @@ interface MemoryDao {
 
     @Query("DELETE FROM memories WHERE memoryKey = :memoryKey")
     fun deleteByKey(memoryKey: String): Int
+
+    @Query("DELETE FROM memories")
+    fun deleteAll(): Int
 }

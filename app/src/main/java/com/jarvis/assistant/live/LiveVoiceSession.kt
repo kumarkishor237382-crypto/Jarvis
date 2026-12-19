@@ -7,6 +7,7 @@ import com.jarvis.assistant.audio.AudioSessionRouter
 import com.jarvis.assistant.audio.ChimePlayer
 import com.jarvis.assistant.audio.MicRecorder
 import com.jarvis.assistant.audio.PcmPlayer
+import com.jarvis.assistant.data.InputMode
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.data.memory.MemoryRepository
 import com.jarvis.assistant.tools.ToolDispatcher
@@ -21,9 +22,21 @@ import kotlinx.coroutines.launch
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 
+enum class TranscriptSpeaker {
+    USER,
+    JARVIS
+}
+
+data class TranscriptEntry(
+    val id: Long,
+    val speaker: TranscriptSpeaker,
+    val text: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 /**
- * Manages one live Gemini voice conversation, parallel WebSocket connect, post-chime
- * pre-setup ring buffer (~600 ms), audio routing, tool loop, 10s silence timeout,
+ * Manages one live Gemini voice/text conversation, parallel WebSocket connect, post-chime
+ * pre-setup ring buffer (~600 ms), live transcription, audio routing, tool loop, silence timeout,
  * voice-switch reconnection, and up to 2 transient reconnect retries.
  */
 class LiveVoiceSession(
@@ -31,9 +44,13 @@ class LiveVoiceSession(
     private val prefs: JarvisPreferences,
     private val memoryRepository: MemoryRepository,
     private val toolDispatcher: ToolDispatcher,
+    initialInputMode: InputMode = InputMode.VOICE,
+    initialSilentOutput: Boolean = false,
     private val onStateChanged: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
     private val onPhoneTaskRunning: (Boolean) -> Unit,
+    private val onTranscriptDelta: (speaker: TranscriptSpeaker, text: String, isNewTurn: Boolean) -> Unit = { _, _, _ -> },
+    private val onTurnFinished: () -> Unit = {},
     private val onError: (String) -> Unit,
     private val onSessionFinished: () -> Unit
 ) {
@@ -67,7 +84,12 @@ class LiveVoiceSession(
 
     private val audioLock = Any()
     private val preSetupBuffer = ArrayDeque<ByteArray>(PRE_SETUP_BUFFER_CHUNKS)
+    private val pendingTextQueue = ArrayDeque<String>()
 
+    @Volatile
+    private var inputMode: InputMode = initialInputMode
+    @Volatile
+    private var silentOutput: Boolean = initialSilentOutput
     @Volatile
     private var currentState: OrbState = OrbState.LISTENING
     @Volatile
@@ -91,7 +113,7 @@ class LiveVoiceSession(
         }
 
         toolDispatcher.resetTaskState()
-        chimeFinished.set(false)
+        chimeFinished.set(inputMode == InputMode.TEXT)
         synchronized(audioLock) {
             preSetupBuffer.clear()
         }
@@ -103,19 +125,30 @@ class LiveVoiceSession(
         connectSocket(apiKey)
 
         audioRouter.acquire()
-        ChimePlayer.playConnectChime {
-            chimeFinished.set(true)
-        }
         pcmPlayer.start()
 
-        val micStarted = micRecorder.start(
+        if (inputMode == InputMode.VOICE) {
+            ChimePlayer.playConnectChime {
+                chimeFinished.set(true)
+            }
+            if (!startMicCapture()) {
+                stopInternal(notify = true)
+                return
+            }
+        }
+
+        startSilenceWatchdog()
+    }
+
+    private fun startMicCapture(): Boolean {
+        return micRecorder.start(
             onChunk = { pcm ->
-                if (active.get() && chimeFinished.get()) {
+                if (active.get() && inputMode == InputMode.VOICE && chimeFinished.get()) {
                     handleCapturedMicChunk(pcm)
                 }
             },
             onLevel = { level ->
-                if (chimeFinished.get()) {
+                if (inputMode == InputMode.VOICE && chimeFinished.get()) {
                     if (level > SPEECH_ACTIVITY_THRESHOLD) {
                         markActivity()
                     }
@@ -129,13 +162,53 @@ class LiveVoiceSession(
                 stopInternal(notify = true)
             }
         )
+    }
 
-        if (!micStarted) {
-            stopInternal(notify = true)
-            return
+    fun setInputMode(mode: InputMode) {
+        if (inputMode == mode) return
+        inputMode = mode
+        markActivity()
+        if (!active.get()) return
+
+        if (mode == InputMode.TEXT) {
+            synchronized(audioLock) {
+                preSetupBuffer.clear()
+            }
+            micRecorder.stop()
+            onAudioLevel(0f)
+            client?.sendAudioStreamEnd()
+        } else {
+            chimeFinished.set(true)
+            startMicCapture()
         }
+    }
 
-        startSilenceWatchdog()
+    fun setSilentOutput(silent: Boolean) {
+        silentOutput = silent
+        if (silent) {
+            pcmPlayer.interrupt()
+            if (active.get() && currentState == OrbState.SPEAKING && !toolRunning.get()) {
+                updateState(OrbState.LISTENING)
+            }
+        }
+    }
+
+    fun sendTextMessage(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty() || !active.get()) return
+        markActivity()
+        onTranscriptDelta(TranscriptSpeaker.USER, text, true)
+        updateState(OrbState.THINKING)
+
+        val targetClient: GeminiLiveClient?
+        synchronized(audioLock) {
+            if (!setupCompleted) {
+                pendingTextQueue.addLast(text)
+                return
+            }
+            targetClient = client
+        }
+        targetClient?.sendTextMessage(text)
     }
 
     fun stop() {
@@ -168,10 +241,11 @@ class LiveVoiceSession(
     }
 
     private fun flushPreSetupBuffer(targetClient: GeminiLiveClient) {
-        val drained: List<ByteArray>
+        val drainedAudio: List<ByteArray>
+        val drainedTexts: List<String>
         synchronized(audioLock) {
             setupCompleted = true
-            drained = if (preSetupBuffer.isEmpty()) {
+            drainedAudio = if (preSetupBuffer.isEmpty()) {
                 emptyList()
             } else {
                 ArrayList<ByteArray>(preSetupBuffer.size).apply {
@@ -180,10 +254,23 @@ class LiveVoiceSession(
                     }
                 }
             }
+            drainedTexts = if (pendingTextQueue.isEmpty()) {
+                emptyList()
+            } else {
+                ArrayList<String>(pendingTextQueue.size).apply {
+                    while (pendingTextQueue.isNotEmpty()) {
+                        add(pendingTextQueue.removeFirst())
+                    }
+                }
+            }
         }
-        for (chunk in drained) {
-            if (!active.get()) break
+        for (chunk in drainedAudio) {
+            if (!active.get() || inputMode != InputMode.VOICE) break
             targetClient.sendAudioChunk(chunk)
+        }
+        for (text in drainedTexts) {
+            if (!active.get()) break
+            targetClient.sendTextMessage(text)
         }
     }
 
@@ -225,13 +312,16 @@ class LiveVoiceSession(
                 override fun onAudioChunk(pcmBytes: ByteArray) {
                     if (!active.get() || client !== newClient) return
                     markActivity()
-                    pcmPlayer.enqueue(pcmBytes)
+                    if (!silentOutput) {
+                        pcmPlayer.enqueue(pcmBytes)
+                    }
                 }
 
                 override fun onInterrupted() {
                     if (!active.get() || client !== newClient) return
                     markActivity()
                     pcmPlayer.interrupt()
+                    onTurnFinished()
                     if (pendingVoiceReconnect.getAndSet(false)) {
                         reconnectQuietly()
                         return
@@ -244,6 +334,10 @@ class LiveVoiceSession(
                 override fun onTurnComplete() {
                     if (!active.get() || client !== newClient) return
                     markActivity()
+                    onTurnFinished()
+                    if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
+                        updateState(OrbState.LISTENING)
+                    }
                     if (pendingVoiceReconnect.getAndSet(false)) {
                         voiceReconnectJob?.cancel()
                         voiceReconnectJob = scope.launch {
@@ -254,7 +348,21 @@ class LiveVoiceSession(
                 }
 
                 override fun onInputTranscription(text: String) {
+                    if (!active.get() || client !== newClient) return
                     markActivity()
+                    onTranscriptDelta(TranscriptSpeaker.USER, text, false)
+                }
+
+                override fun onOutputTranscription(text: String) {
+                    if (!active.get() || client !== newClient) return
+                    markActivity()
+                    onTranscriptDelta(TranscriptSpeaker.JARVIS, text, false)
+                }
+
+                override fun onModelText(text: String) {
+                    if (!active.get() || client !== newClient) return
+                    markActivity()
+                    onTranscriptDelta(TranscriptSpeaker.JARVIS, text, false)
                 }
 
                 override fun onToolCalls(calls: List<GeminiLiveClient.FunctionCallItem>) {
@@ -351,7 +459,12 @@ class LiveVoiceSession(
                 delay(500L)
                 val idleMs = SystemClock.elapsedRealtime() - lastActivityMs
                 val busy = pcmPlayer.isPlaying() || toolRunning.get()
-                if (!busy && idleMs >= SILENCE_TIMEOUT_MS) {
+                val timeoutMs = if (inputMode == InputMode.TEXT) {
+                    TEXT_SILENCE_TIMEOUT_MS
+                } else {
+                    SILENCE_TIMEOUT_MS
+                }
+                if (!busy && idleMs >= timeoutMs) {
                     stopInternal(notify = true)
                     break
                 }
@@ -368,6 +481,7 @@ class LiveVoiceSession(
         synchronized(audioLock) {
             setupCompleted = false
             preSetupBuffer.clear()
+            pendingTextQueue.clear()
         }
         val oldClient = client
         client = null
@@ -393,6 +507,7 @@ class LiveVoiceSession(
 
     companion object {
         private const val SILENCE_TIMEOUT_MS = 10_000L
+        private const val TEXT_SILENCE_TIMEOUT_MS = 60_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.06f
         private const val MAX_RECONNECTS = 2
         private const val PRE_SETUP_BUFFER_CHUNKS = 30 // ~600 ms @ 20 ms/chunk

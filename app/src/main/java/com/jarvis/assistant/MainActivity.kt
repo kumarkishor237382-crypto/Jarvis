@@ -96,6 +96,11 @@ class MainActivity : ComponentActivity() {
             val language by controller.prefs.languageFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
             val webSearchEnabled by controller.prefs.webSearchEnabledFlow.collectAsState()
+            val floatingOrbEnabled by controller.prefs.floatingOrbEnabledFlow.collectAsState()
+            val memories by controller.memoryRepository.allMemoriesFlow.collectAsState()
+            val inputMode by controller.inputMode.collectAsState()
+            val silentOutput by controller.silentOutput.collectAsState()
+            val transcript by controller.transcript.collectAsState()
             val transientError by controller.transientError.collectAsState()
             val hudToolStatus by controller.hudToolStatus.collectAsState()
 
@@ -129,6 +134,9 @@ class MainActivity : ComponentActivity() {
                                 hudScheme = hudScheme,
                                 transientError = transientError,
                                 toolStatus = hudToolStatus,
+                                inputMode = inputMode,
+                                silentOutput = silentOutput,
+                                transcript = transcript,
                                 onOrbTap = { controller.toggleManualSession() },
                                 onToggleHudTheme = {
                                     val next = if (hudScheme == HudColorScheme.STARK_CYAN) {
@@ -138,6 +146,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                     controller.prefs.setHudTheme(next)
                                 },
+                                onToggleInputMode = { controller.toggleInputMode() },
+                                onToggleSilentOutput = { controller.toggleSilentOutput() },
+                                onSendTextCommand = { text -> controller.sendTypedCommand(text) },
+                                onClearTranscript = { controller.clearTranscript() },
                                 onOpenSettings = { route = Route.SETTINGS }
                             )
 
@@ -150,6 +162,8 @@ class MainActivity : ComponentActivity() {
                                 language = language,
                                 wakeWordEnabled = wakeWordEnabled,
                                 webSearchEnabled = webSearchEnabled,
+                                floatingOrbEnabled = floatingOrbEnabled,
+                                memories = memories,
                                 isDarkTheme = isDark,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
@@ -179,6 +193,16 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onToggleWebSearch = { enabled ->
                                     controller.prefs.setWebSearchEnabled(enabled)
+                                },
+                                onToggleFloatingOrb = { enabled ->
+                                    controller.prefs.setFloatingOrbEnabled(enabled)
+                                    controller.syncOverlayState()
+                                },
+                                onDeleteMemory = { key ->
+                                    controller.memoryRepository.deleteMemoryAsync(key)
+                                },
+                                onClearAllMemories = {
+                                    controller.memoryRepository.clearAllMemoriesAsync()
                                 },
                                 onToggleTheme = { dark ->
                                     controller.prefs.setDarkTheme(dark)
@@ -239,7 +263,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        controller.setAppInForeground(true)
         controller.syncWakeWordServiceState()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        controller.setAppInForeground(false)
     }
 
     private fun handleTileIntent(intent: Intent?) {

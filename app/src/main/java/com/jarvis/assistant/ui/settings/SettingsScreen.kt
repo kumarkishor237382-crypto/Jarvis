@@ -1,6 +1,7 @@
 package com.jarvis.assistant.ui.settings
 
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,8 +15,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -38,6 +42,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
+import com.jarvis.assistant.data.memory.MemoryEntity
 import com.jarvis.assistant.service.JarvisAccessibilityService
 import com.jarvis.assistant.service.JarvisNotificationListener
 import com.jarvis.assistant.ui.theme.JarvisTypography
@@ -56,6 +61,8 @@ fun SettingsScreen(
     language: String,
     wakeWordEnabled: Boolean,
     webSearchEnabled: Boolean,
+    floatingOrbEnabled: Boolean,
+    memories: List<MemoryEntity>,
     isDarkTheme: Boolean,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
@@ -66,6 +73,9 @@ fun SettingsScreen(
     onCycleLanguage: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleWebSearch: (Boolean) -> Unit,
+    onToggleFloatingOrb: (Boolean) -> Unit,
+    onDeleteMemory: (String) -> Unit,
+    onClearAllMemories: () -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onOpenPhoneControlExplainer: () -> Unit
 ) {
@@ -79,14 +89,19 @@ fun SettingsScreen(
     var notificationAccessOn by remember {
         mutableStateOf(JarvisNotificationListener.isEnabled(context))
     }
+    var overlayPermissionOn by remember {
+        mutableStateOf(Settings.canDrawOverlays(context))
+    }
     var editingName by remember { mutableStateOf(false) }
     var draftName by remember(userName) { mutableStateOf(userName) }
+    var showMemoryBank by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 accessibilityOn = JarvisAccessibilityService.isEnabled(context)
                 notificationAccessOn = JarvisNotificationListener.isEnabled(context)
+                overlayPermissionOn = Settings.canDrawOverlays(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -272,6 +287,59 @@ fun SettingsScreen(
                     }
                 )
                 HairlineDivider()
+
+                // Row 11 - floating mini-orb
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            val next = !floatingOrbEnabled
+                            if (next && !Settings.canDrawOverlays(context)) {
+                                openOverlayPermissionSettings(context)
+                            }
+                            onToggleFloatingOrb(next)
+                        }
+                        .padding(vertical = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Floating Mini-Orb",
+                        style = JarvisTypography.bodyLight,
+                        color = palette.primary
+                    )
+                    MonochromeSwitch(
+                        checked = floatingOrbEnabled,
+                        onCheckedChange = { next ->
+                            if (next && !Settings.canDrawOverlays(context)) {
+                                openOverlayPermissionSettings(context)
+                            }
+                            onToggleFloatingOrb(next)
+                        }
+                    )
+                }
+                HairlineDivider()
+
+                // Row 12 - overlay permission
+                SettingsActionRow(
+                    label = "Overlay Permission",
+                    value = if (overlayPermissionOn) "on" else "off",
+                    valueColor = if (overlayPermissionOn) palette.accentCyan else palette.secondary,
+                    onClick = { openOverlayPermissionSettings(context) }
+                )
+                HairlineDivider()
+
+                // Row 13 - memory bank
+                SettingsActionRow(
+                    label = "Memory Bank",
+                    value = "${memories.size} saved",
+                    valueColor = palette.accentCyan,
+                    onClick = { showMemoryBank = true }
+                )
+                HairlineDivider()
             }
         }
 
@@ -285,6 +353,199 @@ fun SettingsScreen(
                     editingName = false
                 }
             )
+        }
+
+        if (showMemoryBank) {
+            MemoryBankOverlay(
+                memories = memories,
+                onDelete = onDeleteMemory,
+                onClearAll = onClearAllMemories,
+                onClose = { showMemoryBank = false }
+            )
+        }
+    }
+}
+
+private fun openOverlayPermissionSettings(context: android.content.Context) {
+    val intent = Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:${context.packageName}")
+    ).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }.onFailure {
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemoryBankOverlay(
+    memories: List<MemoryEntity>,
+    onDelete: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onClose: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background.copy(alpha = 0.92f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.background)
+                .border(onePx, palette.accentCyan.copy(alpha = 0.55f))
+                .padding(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "memory bank [${memories.size}]",
+                    style = JarvisTypography.statusMono,
+                    color = palette.accentCyan
+                )
+                Text(
+                    text = "close",
+                    style = JarvisTypography.statusMono,
+                    color = palette.secondary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClose
+                        )
+                        .padding(4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HairlineDivider()
+
+            if (memories.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "no saved memories yet",
+                        style = JarvisTypography.hudTelemetry,
+                        color = palette.secondary
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                ) {
+                    items(memories, key = { it.memoryKey }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "[${item.category}] ${item.memoryKey}",
+                                    style = JarvisTypography.hudTelemetry,
+                                    color = palette.accentCyan
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = item.content,
+                                    style = JarvisTypography.bodyLight,
+                                    color = palette.primary
+                                )
+                            }
+                            Text(
+                                text = "×",
+                                style = JarvisTypography.titleLight,
+                                color = palette.accentAlert,
+                                modifier = Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { onDelete(item.memoryKey) }
+                                    .padding(start = 12.dp, top = 2.dp, bottom = 2.dp)
+                            )
+                        }
+                        HairlineDivider()
+                    }
+                }
+            }
+
+            if (memories.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (confirmClear) {
+                        Text(
+                            text = "cancel",
+                            style = JarvisTypography.statusMono,
+                            color = palette.secondary,
+                            modifier = Modifier
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { confirmClear = false }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        Text(
+                            text = "confirm clear all",
+                            style = JarvisTypography.statusMono,
+                            color = palette.accentAlert,
+                            modifier = Modifier
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
+                                    onClearAll()
+                                    confirmClear = false
+                                }
+                                .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
+                        )
+                    } else {
+                        Text(
+                            text = "clear all",
+                            style = JarvisTypography.statusMono,
+                            color = palette.accentAlert,
+                            modifier = Modifier
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { confirmClear = true }
+                                .padding(vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

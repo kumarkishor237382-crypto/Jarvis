@@ -4,6 +4,9 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 
@@ -16,6 +19,8 @@ class MemoryRepository(context: Context) {
     private val dao = JarvisDatabase.getInstance(context).memoryDao()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val topCache = AtomicReference<List<MemoryEntity>>(emptyList())
+    private val _allMemoriesFlow = MutableStateFlow<List<MemoryEntity>>(emptyList())
+    val allMemoriesFlow: StateFlow<List<MemoryEntity>> = _allMemoriesFlow.asStateFlow()
 
     init {
         warmupAsync()
@@ -70,9 +75,30 @@ class MemoryRepository(context: Context) {
         return results
     }
 
+    fun deleteMemoryAsync(memoryKey: String) {
+        scope.launch {
+            runCatching {
+                dao.deleteByKey(memoryKey)
+                refreshCache()
+            }
+        }
+    }
+
+    fun clearAllMemoriesAsync() {
+        scope.launch {
+            runCatching {
+                dao.deleteAll()
+                topCache.set(emptyList())
+                _allMemoriesFlow.value = emptyList()
+            }
+        }
+    }
+
     private fun refreshCache() {
         runCatching {
-            topCache.set(dao.getTopMemories(PROMPT_CACHE_LIMIT))
+            val all = dao.getAllMemories()
+            _allMemoriesFlow.value = all
+            topCache.set(all.take(PROMPT_CACHE_LIMIT))
         }
     }
 

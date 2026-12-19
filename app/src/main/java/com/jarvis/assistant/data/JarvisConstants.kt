@@ -5,6 +5,11 @@ enum class HudColorScheme(val label: String) {
     JARVIS_GOLD("Jarvis Gold")
 }
 
+enum class InputMode(val label: String) {
+    VOICE("VOICE"),
+    TEXT("TEXT")
+}
+
 /**
  * Core app-wide constants for wake phrases, HUD themes, Gemini Live models, and voices.
  */
@@ -17,10 +22,12 @@ object JarvisConstants {
         "wake up jarvish"
     )
 
+    const val MODEL_GEMINI_4_LIVE = "models/gemini-4-live"
     const val MODEL_GEMINI_LIVE_1 = "models/gemini-live-1"
     const val MODEL_GEMINI_31_FLASH_PREVIEW = "models/gemini-3.1-flash-live-preview"
     const val DEFAULT_MODEL = MODEL_GEMINI_LIVE_1
     val LIVE_MODELS: List<String> = listOf(
+        MODEL_GEMINI_4_LIVE,
         MODEL_GEMINI_LIVE_1,
         MODEL_GEMINI_31_FLASH_PREVIEW
     )
@@ -45,6 +52,7 @@ object JarvisConstants {
 
     fun modelShortTag(model: String): String {
         return when (normalizeModel(model)) {
+            MODEL_GEMINI_4_LIVE -> "GEMINI-4"
             MODEL_GEMINI_LIVE_1 -> "LIVE-1"
             MODEL_GEMINI_31_FLASH_PREVIEW -> "3.1-FLASH"
             else -> modelDisplayName(model).uppercase().take(10)
