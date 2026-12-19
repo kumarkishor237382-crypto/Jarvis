@@ -1,6 +1,7 @@
 package com.jarvis.assistant.tools
 
 import android.content.Context
+import android.os.SystemClock
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.jarvis.assistant.data.JarvisConstants
@@ -16,8 +17,9 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Dispatches all 16 tools with safety guards, 25-step budget, 3-repeat stuck check,
- * 5s timeout, cancel flag, and a 50-entry in-memory audit log (never logging typed text or keys).
+ * Dispatches all tools with safety guards, 25-step budget, 3-repeat stuck check,
+ * dynamic timeout, instant user cancellation flag, and a 50-entry in-memory audit log
+ * (never logging typed text or keys).
  */
 class ToolDispatcher(
     context: Context,
@@ -25,17 +27,28 @@ class ToolDispatcher(
     private val memoryRepository: MemoryRepository,
     private val onVoiceSwitched: (String) -> Unit,
     private val onSendImageFrame: (String) -> Unit = {},
-    private val onToolStatusChanged: (String?) -> Unit = {}
+    private val onToolStatusChanged: (String?) -> Unit = {},
+    private val onShowPointer: (xNorm: Int, yNorm: Int, label: String, durationMs: Long) -> Boolean = { _, _, _, _ -> false },
+    private val onClearHighlights: () -> Unit = {},
+    private val onSetScreenWatch: (enabled: Boolean) -> Boolean = { false },
+    private val onTapRipple: (pixelX: Float, pixelY: Float) -> Unit = { _, _ -> }
 ) {
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
 
     private val appContext = context.applicationContext
-    private val screenInspector = ScreenInspector(appContext)
+    private val automationCancelled = AtomicBoolean(false)
+    @Volatile
+    private var lastCancelledAtMs = 0L
+
+    private val screenInspector = ScreenInspector(
+        context = appContext,
+        isCancelled = { automationCancelled.get() },
+        onTapRipple = onTapRipple
+    )
     private val directTools = DirectTools(appContext)
     private val executor = Executors.newSingleThreadExecutor()
 
-    private val cancelled = AtomicBoolean(false)
     private var stepsUsed = 0
     private var lastActionSignature = ""
     private var repeatCount = 0
@@ -43,15 +56,28 @@ class ToolDispatcher(
     private val auditLog = ArrayDeque<AuditEntry>(MAX_AUDIT_ENTRIES)
 
     fun resetTaskState() {
-        cancelled.set(false)
+        automationCancelled.set(false)
         stepsUsed = 0
         lastActionSignature = ""
         repeatCount = 0
     }
 
-    fun cancel() {
-        cancelled.set(true)
+    fun onNewUserTurn() {
+        if (automationCancelled.getAndSet(false)) {
+            stepsUsed = 0
+            lastActionSignature = ""
+            repeatCount = 0
+        }
     }
+
+    fun cancel() {
+        lastCancelledAtMs = SystemClock.elapsedRealtime()
+        automationCancelled.set(true)
+    }
+
+    fun isCancelled(): Boolean = automationCancelled.get()
+
+    fun lastCancelledElapsedMs(): Long = lastCancelledAtMs
 
     fun isPhoneTaskTool(name: String): Boolean {
         return name in setOf(
@@ -62,8 +88,8 @@ class ToolDispatcher(
     }
 
     fun dispatch(name: String, args: JsonObject): JsonObject {
-        if (cancelled.get()) {
-            return recordAndReturn(name, fail("cancelled", "Stopped by user."))
+        if (automationCancelled.get()) {
+            return recordAndReturn(name, cancelledResult())
         }
 
         if (name != "task_done" && stepsUsed >= MAX_STEPS) {
@@ -114,6 +140,34 @@ class ToolDispatcher(
         return when (name) {
             "inspect_screen" -> screenInspector.inspect()
             "look_at_screen" -> handleLookAtScreen()
+            "highlight_screen" -> handleHighlightScreen(
+                xNorm = args.int("x", 500),
+                yNorm = args.int("y", 500),
+                label = args.str("label"),
+                durationMs = args.long("duration_ms", 5_000L)
+            )
+            "clear_highlights" -> {
+                onClearHighlights()
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("status", "cleared")
+                }
+            }
+            "set_screen_watch" -> {
+                val enabled = args.bool("enabled", false)
+                val ok = onSetScreenWatch(enabled)
+                if (enabled && !ok) {
+                    fail(
+                        "screen_watch_unavailable",
+                        "Enable phone control (Android 11+) in Settings to stream the screen."
+                    )
+                } else {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("screen_watch", enabled)
+                    }
+                }
+            }
             "tap" -> screenInspector.tap(
                 number = args.int("number"),
                 label = args.str("label"),
@@ -205,6 +259,39 @@ class ToolDispatcher(
         }
     }
 
+    private fun handleHighlightScreen(
+        xNorm: Int,
+        yNorm: Int,
+        label: String,
+        durationMs: Long
+    ): JsonObject {
+        val fgPkg = runCatching {
+            JarvisAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString().orEmpty()
+        }.getOrDefault("")
+        if (fgPkg.isNotEmpty() && BlockedApps.isBlockedAppOrPackage(fgPkg, null)) {
+            return fail("blocked_app", "Sensitive financial or credential app is blocked from annotation.")
+        }
+        val shown = onShowPointer(
+            xNorm.coerceIn(0, 1000),
+            yNorm.coerceIn(0, 1000),
+            label.ifBlank { "HERE" },
+            durationMs
+        )
+        if (!shown) {
+            return fail(
+                "overlay_permission_missing",
+                "Enable Display Over Other Apps permission for Jarvis in Settings to show screen pointers."
+            )
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("status", "highlighted")
+            addProperty("x", xNorm.coerceIn(0, 1000))
+            addProperty("y", yNorm.coerceIn(0, 1000))
+            addProperty("label", label)
+        }
+    }
+
     private fun handleGetNotifications(appFilter: String): JsonObject {
         if (!JarvisNotificationListener.isEnabled(appContext)) {
             return fail(
@@ -242,6 +329,9 @@ class ToolDispatcher(
     private fun hudStatusForTool(name: String): String {
         return when (name) {
             "look_at_screen" -> "OPTICAL.SCAN // CAPTURING"
+            "highlight_screen" -> "POINTER.HUD // MARKING"
+            "clear_highlights" -> "POINTER.HUD // CLEARING"
+            "set_screen_watch" -> "VISION.LIVE // TOGGLING"
             "get_notifications" -> "NOTIF.SYNC // READING"
             "inspect_screen", "tap", "tap_coordinates", "type_text", "scroll", "press_key", "wait" ->
                 "AUTO.EXEC // VERIFYING"
@@ -330,6 +420,15 @@ class ToolDispatcher(
             addProperty("ok", false)
             addProperty("error", error)
             addProperty("hint", hint)
+        }
+    }
+
+    private fun cancelledResult(): JsonObject {
+        return JsonObject().apply {
+            addProperty("ok", false)
+            addProperty("status", "cancelled_by_user")
+            addProperty("error", "cancelled_by_user")
+            addProperty("note", "User interrupted. Stop automating and listen.")
         }
     }
 

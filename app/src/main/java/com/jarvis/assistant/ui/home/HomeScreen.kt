@@ -99,11 +99,15 @@ fun HomeScreen(
     toolStatus: String? = null,
     inputMode: InputMode = InputMode.VOICE,
     silentOutput: Boolean = false,
+    liveScreenWatch: Boolean = false,
+    phoneTaskRunning: Boolean = false,
     transcript: List<TranscriptEntry> = emptyList(),
     onOrbTap: () -> Unit,
     onToggleHudTheme: () -> Unit,
     onToggleInputMode: () -> Unit = {},
     onToggleSilentOutput: () -> Unit = {},
+    onToggleLiveScreenWatch: () -> Unit = {},
+    onInterruptAutomation: () -> Unit = {},
     onSendTextCommand: (String) -> Unit = {},
     onClearTranscript: () -> Unit = {},
     onOpenSettings: () -> Unit
@@ -164,12 +168,16 @@ fun HomeScreen(
             "ALERT // ${transientError.uppercase()}"
         !hasApiKey && debugState == null ->
             "SETUP // ADD API KEY IN CONFIG"
+        effectiveState == OrbState.THINKING && !toolStatus.isNullOrBlank() && debugState == null ->
+            toolStatus
+        liveScreenWatch && debugState == null && effectiveState != OrbState.ERROR ->
+            "VISION.LIVE // STREAMING"
         effectiveState == OrbState.STANDBY ->
             "STANDBY // SAY \"WAKE UP JARVIS\""
         effectiveState == OrbState.LISTENING ->
             if (inputMode == InputMode.TEXT) "TEXT LINK // READY" else "AUDIO LOCK // LISTENING..."
         effectiveState == OrbState.THINKING ->
-            if (!toolStatus.isNullOrBlank() && debugState == null) toolStatus else "NEURAL CORE // PROCESSING"
+            "NEURAL CORE // PROCESSING"
         effectiveState == OrbState.SPEAKING ->
             "VOICE LINK // TRANSMITTING"
         effectiveState == OrbState.ERROR ->
@@ -185,12 +193,14 @@ fun HomeScreen(
         OrbState.ERROR -> "SYS.FAULT"
     }
 
-    val coreCalloutRight = when (effectiveState) {
-        OrbState.STANDBY -> "AUDIO.SYNC"
-        OrbState.LISTENING -> "PCM.16K"
-        OrbState.THINKING -> "TOOL.EXEC"
-        OrbState.SPEAKING -> "PCM.24K"
-        OrbState.ERROR -> "ERR.CODE"
+    val coreCalloutRight = when {
+        liveScreenWatch && debugState == null && effectiveState != OrbState.ERROR -> "VISION.LIVE"
+        effectiveState == OrbState.STANDBY -> "AUDIO.SYNC"
+        effectiveState == OrbState.LISTENING -> "PCM.16K"
+        effectiveState == OrbState.THINKING -> "TOOL.EXEC"
+        effectiveState == OrbState.SPEAKING -> "PCM.24K"
+        effectiveState == OrbState.ERROR -> "ERR.CODE"
+        else -> "AUDIO.SYNC"
     }
 
     Box(
@@ -295,6 +305,8 @@ fun HomeScreen(
                     hudScheme = hudScheme,
                     inputMode = inputMode,
                     silentOutput = silentOutput,
+                    liveScreenWatch = liveScreenWatch,
+                    phoneTaskRunning = phoneTaskRunning,
                     textDraft = textDraft,
                     onTextDraftChange = { textDraft = it },
                     onSendText = {
@@ -306,6 +318,8 @@ fun HomeScreen(
                     },
                     onToggleInputMode = onToggleInputMode,
                     onToggleSilentOutput = onToggleSilentOutput,
+                    onToggleLiveScreenWatch = onToggleLiveScreenWatch,
+                    onInterruptAutomation = onInterruptAutomation,
                     onHeaderLongPress = {
                         debugVisible = !debugVisible
                         if (!debugVisible) debugState = null
@@ -622,11 +636,15 @@ private fun TacticalConsolePanel(
     hudScheme: HudColorScheme,
     inputMode: InputMode,
     silentOutput: Boolean,
+    liveScreenWatch: Boolean,
+    phoneTaskRunning: Boolean,
     textDraft: String,
     onTextDraftChange: (String) -> Unit,
     onSendText: () -> Unit,
     onToggleInputMode: () -> Unit,
     onToggleSilentOutput: () -> Unit,
+    onToggleLiveScreenWatch: () -> Unit,
+    onInterruptAutomation: () -> Unit,
     onHeaderLongPress: () -> Unit,
     onToggleSession: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -656,32 +674,54 @@ private fun TacticalConsolePanel(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
+            Text(
+                text = headerText,
+                style = JarvisTypography.hudTelemetry.copy(
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.3.sp
+                ),
+                color = stateAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                        onLongClick = onHeaderLongPress
+                    )
+            )
+
+            Spacer(modifier = Modifier.height(7.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = headerText,
-                    style = JarvisTypography.hudTelemetry.copy(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 1.3.sp
-                    ),
-                    color = stateAccent,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .combinedClickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {},
-                            onLongClick = onHeaderLongPress
-                        )
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Skydive live screen watch toggle pill
+                    MiniIconPill(
+                        label = if (liveScreenWatch) "LIVE" else "EYE",
+                        color = if (liveScreenWatch) palette.accentCyan else palette.secondary,
+                        onClick = onToggleLiveScreenWatch
+                    ) { color ->
+                        EyeVectorIcon(color = color, active = liveScreenWatch)
+                    }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                    // Instant mid-task emergency stop pill when automating or streaming screen
+                    if (phoneTaskRunning || liveScreenWatch) {
+                        MiniIconPill(
+                            label = "STOP",
+                            color = palette.accentAlert,
+                            onClick = onInterruptAutomation
+                        ) { color ->
+                            StopSquareIcon(color = color)
+                        }
+                    }
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     // Voice / Text toggle pill
@@ -845,6 +885,47 @@ private fun MiniIconPill(
                 fontWeight = FontWeight.Bold
             ),
             color = color
+        )
+    }
+}
+
+@Composable
+private fun EyeVectorIcon(color: Color, active: Boolean) {
+    val path = remember { Path() }
+    Canvas(modifier = Modifier.size(12.dp)) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val stroke = 1.2.dp.toPx()
+        path.rewind()
+        path.moveTo(w * 0.06f, cy)
+        path.cubicTo(w * 0.28f, h * 0.12f, w * 0.72f, h * 0.12f, w * 0.94f, cy)
+        path.cubicTo(w * 0.72f, h * 0.88f, w * 0.28f, h * 0.88f, w * 0.06f, cy)
+        path.close()
+        drawPath(path = path, color = color, style = Stroke(width = stroke))
+        if (active) {
+            drawCircle(color = color, radius = size.minDimension * 0.19f, center = Offset(cx, cy))
+        } else {
+            drawCircle(
+                color = color,
+                radius = size.minDimension * 0.18f,
+                center = Offset(cx, cy),
+                style = Stroke(width = stroke)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StopSquareIcon(color: Color) {
+    Canvas(modifier = Modifier.size(10.dp)) {
+        val pad = size.minDimension * 0.16f
+        val side = size.minDimension - pad * 2f
+        drawRect(
+            color = color,
+            topLeft = Offset(pad, pad),
+            size = androidx.compose.ui.geometry.Size(side, side)
         )
     }
 }

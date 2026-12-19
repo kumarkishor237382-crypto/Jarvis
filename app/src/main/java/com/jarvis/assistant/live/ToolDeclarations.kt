@@ -25,6 +25,38 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "highlight_screen",
+                    "Point at a UI element visually with a glowing pass-through targeting reticle and callout label instead of tapping it.",
+                    props = mapOf(
+                        "x" to prop("integer", "Normalized horizontal coordinate 0..1000"),
+                        "y" to prop("integer", "Normalized vertical coordinate 0..1000"),
+                        "label" to prop("string", "Short instruction label (e.g. Tap Dark Mode)"),
+                        "duration_ms" to prop("integer", "Optional display duration in ms (default 5000)")
+                    ),
+                    required = listOf("x", "y", "label")
+                )
+            )
+
+            add(
+                decl(
+                    "clear_highlights",
+                    "Dismiss any active screen pointer annotations immediately."
+                )
+            )
+
+            add(
+                decl(
+                    "set_screen_watch",
+                    "Start or stop continuous live screen streaming (Skydive Mode).",
+                    props = mapOf(
+                        "enabled" to prop("boolean", "True to start watching the screen, false to stop")
+                    ),
+                    required = listOf("enabled")
+                )
+            )
+
+            add(
+                decl(
                     "tap_coordinates",
                     "Tap normalized screen coordinates (0..1000) based on visual inspection.",
                     props = mapOf(

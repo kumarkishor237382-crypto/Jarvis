@@ -28,7 +28,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         val width: Int,
         val height: Int,
         val packageName: String,
-        val blocked: Boolean = false
+        val blocked: Boolean = false,
+        val frameHash: Long = 0L
     )
 
     private var handlerThread: HandlerThread? = null
@@ -128,13 +129,15 @@ class JarvisAccessibilityService : AccessibilityService() {
 
                             val out = ByteArrayOutputStream()
                             if (finalBmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(30, 95), out)) {
-                                val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                                val jpegBytes = out.toByteArray()
+                                val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
                                 captured = ScreenCaptureData(
                                     base64Jpeg = b64,
                                     width = finalBmp.width,
                                     height = finalBmp.height,
                                     packageName = fgPackage,
-                                    blocked = false
+                                    blocked = false,
+                                    frameHash = computeFastHash(jpegBytes)
                                 )
                             }
                         } catch (_: Throwable) {
@@ -158,6 +161,24 @@ class JarvisAccessibilityService : AccessibilityService() {
 
         latch.await(3, TimeUnit.SECONDS)
         return captured
+    }
+
+    private fun computeFastHash(bytes: ByteArray): Long {
+        val len = bytes.size
+        var h = len.toLong() * -7046029254386353131L
+        val step = (len / 128).coerceAtLeast(1)
+        var i = 0
+        while (i < len) {
+            h = (h xor (bytes[i].toLong() and 0xffL)) * 1099511628211L
+            i += step
+        }
+        val tailStart = (len - 32).coerceAtLeast(0)
+        var j = tailStart
+        while (j < len) {
+            h = (h xor (bytes[j].toLong() and 0xffL)) * 1099511628211L
+            j++
+        }
+        return h
     }
 
     companion object {

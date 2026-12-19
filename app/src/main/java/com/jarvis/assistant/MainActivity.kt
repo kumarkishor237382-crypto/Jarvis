@@ -100,6 +100,8 @@ class MainActivity : ComponentActivity() {
             val memories by controller.memoryRepository.allMemoriesFlow.collectAsState()
             val inputMode by controller.inputMode.collectAsState()
             val silentOutput by controller.silentOutput.collectAsState()
+            val liveScreenWatch by controller.liveScreenWatch.collectAsState()
+            val phoneTaskRunning by controller.phoneTaskRunning.collectAsState()
             val transcript by controller.transcript.collectAsState()
             val transientError by controller.transientError.collectAsState()
             val hudToolStatus by controller.hudToolStatus.collectAsState()
@@ -136,6 +138,8 @@ class MainActivity : ComponentActivity() {
                                 toolStatus = hudToolStatus,
                                 inputMode = inputMode,
                                 silentOutput = silentOutput,
+                                liveScreenWatch = liveScreenWatch,
+                                phoneTaskRunning = phoneTaskRunning,
                                 transcript = transcript,
                                 onOrbTap = { controller.toggleManualSession() },
                                 onToggleHudTheme = {
@@ -148,6 +152,8 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onToggleInputMode = { controller.toggleInputMode() },
                                 onToggleSilentOutput = { controller.toggleSilentOutput() },
+                                onToggleLiveScreenWatch = { controller.toggleLiveScreenWatch() },
+                                onInterruptAutomation = { controller.interruptAndStopAutomation() },
                                 onSendTextCommand = { text -> controller.sendTypedCommand(text) },
                                 onClearTranscript = { controller.clearTranscript() },
                                 onOpenSettings = { route = Route.SETTINGS }

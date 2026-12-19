@@ -22,7 +22,11 @@ import kotlin.math.abs
 /**
  * Inspects and acts on the foreground screen using JarvisAccessibilityService's HandlerThread.
  */
-class ScreenInspector(private val context: Context) {
+class ScreenInspector(
+    private val context: Context,
+    private val isCancelled: () -> Boolean = { false },
+    private val onTapRipple: (Float, Float) -> Unit = { _, _ -> }
+) {
 
     data class InspectedElement(
         val index: Int,
@@ -104,17 +108,21 @@ class ScreenInspector(private val context: Context) {
             )
         }
 
+        if (isCancelled()) return cancelledJson()
+
         val longPress = mode.equals("long_press", ignoreCase = true)
         var acted = runOnServiceThread(service) {
             performTapOnNode(service, target, longPress)
         } ?: false
-        if (!acted) {
+        if (!acted && !isCancelled()) {
             Thread.sleep(RETRY_DELAY_MS)
+            if (isCancelled()) return cancelledJson()
             acted = runOnServiceThread(service) {
                 performTapOnNode(service, target, longPress)
             } ?: false
         }
 
+        if (isCancelled()) return cancelledJson()
         if (!acted) {
             return errorJson("tap_failed", "Could not tap '${target.label}'. Consider look_at_screen.")
         }
@@ -165,11 +173,14 @@ class ScreenInspector(private val context: Context) {
             )
         }
 
+        if (isCancelled()) return cancelledJson()
+        onTapRipple(px, py)
         val path = Path().apply { moveTo(px, py) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
             .build()
         val acted = dispatchGestureAndWait(service, gesture)
+        if (isCancelled()) return cancelledJson()
         if (!acted) {
             return errorJson("tap_failed", "Could not tap coordinates ($xNorm, $yNorm).")
         }
@@ -212,16 +223,19 @@ class ScreenInspector(private val context: Context) {
             return errorJson("blocked_text", "Typing passwords, PINs, or payment card numbers is blocked.")
         }
 
+        if (isCancelled()) return cancelledJson()
         var acted = runOnServiceThread(service) {
             performTypeOnNode(service, target, text, submit, clearFirst)
         } ?: false
-        if (!acted) {
+        if (!acted && !isCancelled()) {
             Thread.sleep(RETRY_DELAY_MS)
+            if (isCancelled()) return cancelledJson()
             acted = runOnServiceThread(service) {
                 performTypeOnNode(service, target, text, submit, clearFirst)
             } ?: false
         }
 
+        if (isCancelled()) return cancelledJson()
         if (!acted) {
             return errorJson("type_failed", "Could not type into '${target.label}'. Consider look_at_screen.")
         }
@@ -240,10 +254,12 @@ class ScreenInspector(private val context: Context) {
             return errorJson("blocked_app", "Sensitive app is blocked.")
         }
 
+        if (isCancelled()) return cancelledJson()
         val acted = runOnServiceThread(service) {
             performScroll(service, direction.lowercase(), amount.lowercase())
         } ?: false
 
+        if (isCancelled()) return cancelledJson()
         if (!acted) {
             return errorJson("scroll_failed", "Nothing scrollable in direction $direction.")
         }
@@ -259,6 +275,7 @@ class ScreenInspector(private val context: Context) {
         val prePkg = pre?.packageName.orEmpty()
         val preSig = pre?.signature.orEmpty()
 
+        if (isCancelled()) return cancelledJson()
         val acted = runOnServiceThread(service) {
             when (key.lowercase().trim()) {
                 "back" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
@@ -277,6 +294,7 @@ class ScreenInspector(private val context: Context) {
             }
         } ?: false
 
+        if (isCancelled()) return cancelledJson()
         if (!acted) {
             return errorJson("press_key_failed", "Unsupported or failed key: $key")
         }
@@ -289,8 +307,14 @@ class ScreenInspector(private val context: Context) {
             ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
 
         val prevSig = lastSnapshot?.signature.orEmpty()
-        val bounded = ms.coerceIn(200L, 2500L)
-        Thread.sleep(bounded)
+        var remaining = ms.coerceIn(200L, 2500L)
+        while (remaining > 0L) {
+            if (isCancelled()) return cancelledJson()
+            val step = minOf(remaining, 100L)
+            Thread.sleep(step)
+            remaining -= step
+        }
+        if (isCancelled()) return cancelledJson()
 
         val snap = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Active window unavailable.")
@@ -319,14 +343,18 @@ class ScreenInspector(private val context: Context) {
         var detectedChange = false
 
         while (System.currentTimeMillis() < deadline) {
+            if (isCancelled()) return cancelledJson()
             Thread.sleep(POLL_INTERVAL_MS)
+            if (isCancelled()) return cancelledJson()
             val snap = runOnServiceThread(service) { captureSnapshot(service) }
             if (snap != null) {
                 latestSnap = snap
                 if (snap.packageName != prevPkg || snap.signature != prevSig) {
                     detectedChange = true
                     // One quick follow-up check so mid-transition frames finish settling.
+                    if (isCancelled()) return cancelledJson()
                     Thread.sleep(POLL_INTERVAL_MS)
+                    if (isCancelled()) return cancelledJson()
                     runOnServiceThread(service) { captureSnapshot(service) }?.let { settled ->
                         latestSnap = settled
                     }
@@ -474,7 +502,22 @@ class ScreenInspector(private val context: Context) {
         longPress: Boolean
     ): Boolean {
         val root = service.rootInActiveWindow ?: return false
+        if (isCancelled()) return false
         val node = findMatchingNode(root, target)
+        val rippleRect = Rect()
+        val cx: Float
+        val cy: Float
+        if (node != null) {
+            node.getBoundsInScreen(rippleRect)
+            cx = if (rippleRect.width() > 0) rippleRect.centerX().toFloat() else target.bounds.centerX().toFloat()
+            cy = if (rippleRect.height() > 0) rippleRect.centerY().toFloat() else target.bounds.centerY().toFloat()
+        } else {
+            cx = target.bounds.centerX().toFloat()
+            cy = target.bounds.centerY().toFloat()
+        }
+        if (cx > 0f && cy > 0f) {
+            onTapRipple(cx, cy)
+        }
         val actionId = if (longPress) {
             AccessibilityNodeInfo.ACTION_LONG_CLICK
         } else {
@@ -483,9 +526,8 @@ class ScreenInspector(private val context: Context) {
         if (node != null && node.performAction(actionId)) {
             return true
         }
+        if (isCancelled()) return false
         // Fallback: dispatch tap gesture at element center if node action returned false.
-        val cx = target.bounds.centerX().toFloat()
-        val cy = target.bounds.centerY().toFloat()
         if (cx <= 0f || cy <= 0f) return false
         val path = Path().apply { moveTo(cx, cy) }
         val duration = if (longPress) 550L else 60L
@@ -553,6 +595,7 @@ class ScreenInspector(private val context: Context) {
             "right" -> listOf(w * 0.75f, h * 0.5f, w * (0.75f - frac), h * 0.5f)
             else -> listOf(w * 0.5f, h * 0.7f, w * 0.5f, h * (0.7f - frac))
         }
+        if (isCancelled()) return false
         val path = Path().apply {
             moveTo(sx, sy)
             lineTo(ex.coerceIn(10f, w - 10f), ey.coerceIn(10f, h - 10f))
@@ -796,6 +839,15 @@ class ScreenInspector(private val context: Context) {
             addProperty("ok", false)
             addProperty("error", error)
             addProperty("hint", hint)
+        }
+    }
+
+    private fun cancelledJson(): JsonObject {
+        return JsonObject().apply {
+            addProperty("ok", false)
+            addProperty("status", "cancelled_by_user")
+            addProperty("error", "cancelled_by_user")
+            addProperty("note", "User interrupted. Stop automating and listen.")
         }
     }
 

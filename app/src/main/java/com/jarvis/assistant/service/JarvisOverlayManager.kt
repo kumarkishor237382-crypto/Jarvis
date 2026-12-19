@@ -51,11 +51,23 @@ class JarvisOverlayManager(
     private var currentAudioLevel: Float = 0f
     @Volatile
     private var currentScheme: HudColorScheme = HudColorScheme.STARK_CYAN
+    @Volatile
+    private var isAutomating: Boolean = false
+    @Volatile
+    private var isScreenWatch: Boolean = false
 
-    fun updateVisuals(state: OrbState, audioLevel: Float, scheme: HudColorScheme) {
+    fun updateVisuals(
+        state: OrbState,
+        audioLevel: Float,
+        scheme: HudColorScheme,
+        automating: Boolean = isAutomating,
+        screenWatch: Boolean = isScreenWatch
+    ) {
         currentState = state
         currentAudioLevel = audioLevel.coerceIn(0f, 1f)
         currentScheme = scheme
+        isAutomating = automating
+        isScreenWatch = screenWatch
         overlayView?.postInvalidate()
     }
 
@@ -178,12 +190,14 @@ class JarvisOverlayManager(
                 val dt = if (lastTickMs == 0L) 0.016f else ((now - lastTickMs) / 1000f).coerceIn(0.008f, 0.05f)
                 lastTickMs = now
 
-                val (s1, s2, delayMs) = when (currentState) {
-                    OrbState.STANDBY -> Triple(22f, -30f, 33L)
-                    OrbState.LISTENING -> Triple(85f, -110f, 16L)
-                    OrbState.THINKING -> Triple(210f, -260f, 16L)
-                    OrbState.SPEAKING -> Triple(120f + currentAudioLevel * 90f, -145f, 16L)
-                    OrbState.ERROR -> Triple(70f, -70f, 20L)
+                val (s1, s2, delayMs) = when {
+                    isAutomating -> Triple(190f, -240f, 16L)
+                    currentState == OrbState.STANDBY && !isScreenWatch -> Triple(22f, -30f, 33L)
+                    currentState == OrbState.LISTENING -> Triple(85f, -110f, 16L)
+                    currentState == OrbState.THINKING -> Triple(210f, -260f, 16L)
+                    currentState == OrbState.SPEAKING -> Triple(120f + currentAudioLevel * 90f, -145f, 16L)
+                    currentState == OrbState.ERROR -> Triple(70f, -70f, 20L)
+                    else -> Triple(55f, -72f, 20L)
                 }
                 angle1 = (angle1 + s1 * dt) % 360f
                 angle2 = (angle2 + s2 * dt) % 360f
@@ -213,17 +227,29 @@ class JarvisOverlayManager(
 
             val isGold = currentScheme == HudColorScheme.JARVIS_GOLD
             val primaryColor = when (currentState) {
-                OrbState.ERROR -> Color.parseColor("#FF3B5C")
-                else -> if (isGold) Color.parseColor("#FFB300") else Color.parseColor("#00E5FF")
+                OrbState.ERROR -> COLOR_ALERT
+                else -> if (isGold) COLOR_GOLD else COLOR_CYAN
             }
             val secondaryColor = when (currentState) {
-                OrbState.ERROR -> Color.parseColor("#FF3B5C")
-                else -> if (isGold) Color.parseColor("#FF6F00") else Color.parseColor("#007BFF")
+                OrbState.ERROR -> COLOR_ALERT
+                else -> if (isGold) COLOR_GOLD_SECONDARY else COLOR_CYAN_SECONDARY
             }
-            val bgColor = if (isGold) Color.parseColor("#DE0B0702") else Color.parseColor("#DE030712")
+            val bgColor = if (isGold) COLOR_GOLD_BG else COLOR_CYAN_BG
+            val automating = isAutomating
+            val screenWatch = isScreenWatch
+
+            // Pulsing outer alert/watch halo ring when automating or streaming screen
+            if (automating || screenWatch) {
+                val haloColor = if (automating) COLOR_ALERT else primaryColor
+                val haloPulse = 0.5f + 0.5f * sin(t * if (automating) 6.0f else 3.2f)
+                val haloR = minDim * (0.435f + haloPulse * 0.045f)
+                ringPaint.color = withAlpha(haloColor, (110 + haloPulse * 130).toInt())
+                ringPaint.strokeWidth = minDim * 0.032f
+                canvas.drawCircle(cx, cy, haloR, ringPaint)
+            }
 
             // Backdrop disk
-            val outerR = minDim * 0.45f
+            val outerR = minDim * 0.41f
             bgPaint.color = bgColor
             canvas.drawCircle(cx, cy, outerR, bgPaint)
 
@@ -233,19 +259,19 @@ class JarvisOverlayManager(
             canvas.drawCircle(cx, cy, outerR, ringPaint)
 
             // Counter-rotating outer arc segments
-            val r1 = minDim * 0.37f
+            val r1 = minDim * 0.34f
             arcRect.set(cx - r1, cy - r1, cx + r1, cy + r1)
             ringPaint.color = withAlpha(primaryColor, if (currentState == OrbState.STANDBY) 165 else 235)
-            ringPaint.strokeWidth = minDim * 0.055f
+            ringPaint.strokeWidth = minDim * 0.052f
             for (i in 0 until 3) {
                 canvas.drawArc(arcRect, angle1 + i * 120f, 70f, false, ringPaint)
             }
 
             // Counter-rotating inner arcs
-            val r2 = minDim * 0.25f
+            val r2 = minDim * 0.225f
             innerArcRect.set(cx - r2, cy - r2, cx + r2, cy + r2)
             ringPaint.color = withAlpha(secondaryColor, 220)
-            ringPaint.strokeWidth = minDim * 0.042f
+            ringPaint.strokeWidth = minDim * 0.04f
             for (i in 0 until 2) {
                 canvas.drawArc(innerArcRect, angle2 + i * 180f, 88f, false, ringPaint)
             }
@@ -257,12 +283,34 @@ class JarvisOverlayManager(
                 OrbState.THINKING -> 0.90f + 0.18f * sin(t * 6.5f)
                 OrbState.LISTENING, OrbState.SPEAKING -> 0.88f + audio * 0.42f
             }
-            val coreR = minDim * 0.135f * pulse
+            val coreR = minDim * 0.125f * pulse
             corePaint.color = withAlpha(primaryColor, if (currentState == OrbState.STANDBY) 140 else 230)
             canvas.drawCircle(cx, cy, coreR, corePaint)
 
             corePaint.color = withAlpha(Color.WHITE, 210)
             canvas.drawCircle(cx, cy, coreR * 0.45f, corePaint)
+
+            // Tiny red stop square badge when automation is actively running
+            if (automating) {
+                val badgeCx = width - minDim * 0.18f
+                val badgeCy = minDim * 0.18f
+                val badgeR = minDim * 0.135f
+                corePaint.color = COLOR_ALERT
+                canvas.drawCircle(badgeCx, badgeCy, badgeR, corePaint)
+                ringPaint.color = withAlpha(Color.WHITE, 210)
+                ringPaint.strokeWidth = minDim * 0.02f
+                canvas.drawCircle(badgeCx, badgeCy, badgeR, ringPaint)
+
+                val sqHalf = badgeR * 0.40f
+                corePaint.color = Color.WHITE
+                canvas.drawRect(
+                    badgeCx - sqHalf,
+                    badgeCy - sqHalf,
+                    badgeCx + sqHalf,
+                    badgeCy + sqHalf,
+                    corePaint
+                )
+            }
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -317,7 +365,15 @@ class JarvisOverlayManager(
     }
 
     companion object {
-        private const val MINI_ORB_DP = 54f
+        private const val MINI_ORB_DP = 56f
         private const val LONG_PRESS_MS = 500L
+
+        private val COLOR_CYAN = Color.parseColor("#00E5FF")
+        private val COLOR_CYAN_SECONDARY = Color.parseColor("#007BFF")
+        private val COLOR_CYAN_BG = Color.parseColor("#DE030712")
+        private val COLOR_GOLD = Color.parseColor("#FFB300")
+        private val COLOR_GOLD_SECONDARY = Color.parseColor("#FF6F00")
+        private val COLOR_GOLD_BG = Color.parseColor("#DE0B0702")
+        private val COLOR_ALERT = Color.parseColor("#FF3B5C")
     }
 }

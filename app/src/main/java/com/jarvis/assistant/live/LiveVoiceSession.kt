@@ -46,6 +46,7 @@ class LiveVoiceSession(
     private val toolDispatcher: ToolDispatcher,
     initialInputMode: InputMode = InputMode.VOICE,
     initialSilentOutput: Boolean = false,
+    private val isScreenWatchActive: () -> Boolean = { false },
     private val onStateChanged: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
     private val onPhoneTaskRunning: (Boolean) -> Unit,
@@ -98,6 +99,8 @@ class LiveVoiceSession(
     private var reconnectCount = 0
     @Volatile
     private var setupCompleted = false
+    @Volatile
+    private var loudFramesDuringTool = 0
 
     private var client: GeminiLiveClient? = null
     private var silenceWatchJob: Job? = null
@@ -152,6 +155,18 @@ class LiveVoiceSession(
                     if (level > SPEECH_ACTIVITY_THRESHOLD) {
                         markActivity()
                     }
+                    if (toolRunning.get()) {
+                        if (level > BARGE_IN_SPEECH_THRESHOLD) {
+                            loudFramesDuringTool++
+                            if (loudFramesDuringTool >= 2) {
+                                toolDispatcher.cancel()
+                            }
+                        } else {
+                            loudFramesDuringTool = 0
+                        }
+                    } else {
+                        loudFramesDuringTool = 0
+                    }
                     if (currentState == OrbState.LISTENING) {
                         onAudioLevel(level)
                     }
@@ -196,6 +211,7 @@ class LiveVoiceSession(
     fun sendTextMessage(rawText: String) {
         val text = rawText.trim()
         if (text.isEmpty() || !active.get()) return
+        toolDispatcher.onNewUserTurn()
         markActivity()
         onTranscriptDelta(TranscriptSpeaker.USER, text, true)
         updateState(OrbState.THINKING)
@@ -218,6 +234,15 @@ class LiveVoiceSession(
 
     fun requestVoiceReconnect() {
         pendingVoiceReconnect.set(true)
+    }
+
+    fun isSetupComplete(): Boolean = active.get() && setupCompleted
+
+    fun interruptPlayback() {
+        pcmPlayer.interrupt()
+        if (active.get() && currentState == OrbState.SPEAKING && !toolRunning.get()) {
+            updateState(OrbState.LISTENING)
+        }
     }
 
     fun sendImageFrame(base64Jpeg: String) {
@@ -320,6 +345,9 @@ class LiveVoiceSession(
                 override fun onInterrupted() {
                     if (!active.get() || client !== newClient) return
                     markActivity()
+                    if (toolRunning.get()) {
+                        toolDispatcher.cancel()
+                    }
                     pcmPlayer.interrupt()
                     onTurnFinished()
                     if (pendingVoiceReconnect.getAndSet(false)) {
@@ -335,6 +363,11 @@ class LiveVoiceSession(
                     if (!active.get() || client !== newClient) return
                     markActivity()
                     onTurnFinished()
+                    if (!toolRunning.get() &&
+                        SystemClock.elapsedRealtime() - toolDispatcher.lastCancelledElapsedMs() > 400L
+                    ) {
+                        toolDispatcher.onNewUserTurn()
+                    }
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
                         updateState(OrbState.LISTENING)
                     }
@@ -350,6 +383,13 @@ class LiveVoiceSession(
                 override fun onInputTranscription(text: String) {
                     if (!active.get() || client !== newClient) return
                     markActivity()
+                    if (toolRunning.get()) {
+                        toolDispatcher.cancel()
+                    } else if (
+                        SystemClock.elapsedRealtime() - toolDispatcher.lastCancelledElapsedMs() > 600L
+                    ) {
+                        toolDispatcher.onNewUserTurn()
+                    }
                     onTranscriptDelta(TranscriptSpeaker.USER, text, false)
                 }
 
@@ -459,10 +499,10 @@ class LiveVoiceSession(
                 delay(500L)
                 val idleMs = SystemClock.elapsedRealtime() - lastActivityMs
                 val busy = pcmPlayer.isPlaying() || toolRunning.get()
-                val timeoutMs = if (inputMode == InputMode.TEXT) {
-                    TEXT_SILENCE_TIMEOUT_MS
-                } else {
-                    SILENCE_TIMEOUT_MS
+                val timeoutMs = when {
+                    isScreenWatchActive() -> SCREEN_WATCH_SILENCE_TIMEOUT_MS
+                    inputMode == InputMode.TEXT -> TEXT_SILENCE_TIMEOUT_MS
+                    else -> SILENCE_TIMEOUT_MS
                 }
                 if (!busy && idleMs >= timeoutMs) {
                     stopInternal(notify = true)
@@ -508,7 +548,9 @@ class LiveVoiceSession(
     companion object {
         private const val SILENCE_TIMEOUT_MS = 10_000L
         private const val TEXT_SILENCE_TIMEOUT_MS = 60_000L
+        private const val SCREEN_WATCH_SILENCE_TIMEOUT_MS = 120_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.06f
+        private const val BARGE_IN_SPEECH_THRESHOLD = 0.18f
         private const val MAX_RECONNECTS = 2
         private const val PRE_SETUP_BUFFER_CHUNKS = 30 // ~600 ms @ 20 ms/chunk
     }

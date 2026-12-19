@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.data.InputMode
@@ -23,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -40,8 +44,16 @@ class JarvisController private constructor(context: Context) {
     private val micExecutor = Executors.newSingleThreadExecutor()
 
     private val wakeWordEngine = WakeWordEngine(appContext)
+    private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private val annotationOverlay = JarvisAnnotationOverlay(appContext)
+
     private val _hudToolStatus = MutableStateFlow<String?>(null)
     val hudToolStatus: StateFlow<String?> = _hudToolStatus.asStateFlow()
+
+    private val _liveScreenWatch = MutableStateFlow(false)
+    val liveScreenWatch: StateFlow<Boolean> = _liveScreenWatch.asStateFlow()
+
+    private var screenWatchJob: Job? = null
 
     private val toolDispatcher = ToolDispatcher(
         context = appContext,
@@ -55,6 +67,18 @@ class JarvisController private constructor(context: Context) {
         },
         onToolStatusChanged = { status ->
             _hudToolStatus.value = status
+        },
+        onShowPointer = { x, y, label, durationMs ->
+            annotationOverlay.showPointer(x, y, label, durationMs)
+        },
+        onClearHighlights = {
+            annotationOverlay.clearPointer()
+        },
+        onSetScreenWatch = { enabled ->
+            setLiveScreenWatch(enabled)
+        },
+        onTapRipple = { px, py ->
+            annotationOverlay.showTapRipple(px, py)
         }
     )
 
@@ -85,7 +109,11 @@ class JarvisController private constructor(context: Context) {
     private var openTranscriptSpeaker: TranscriptSpeaker? = null
 
     private val overlayManager = JarvisOverlayManager(appContext) {
-        toggleManualSession()
+        if (_phoneTaskRunning.value || _liveScreenWatch.value) {
+            interruptAndStopAutomation()
+        } else {
+            toggleManualSession()
+        }
     }
     @Volatile
     private var appInForeground: Boolean = false
@@ -97,9 +125,26 @@ class JarvisController private constructor(context: Context) {
     init {
         scope.launch {
             prefs.hudThemeFlow.collect { scheme ->
-                overlayManager.updateVisuals(_orbState.value, _audioLevel.value, scheme)
+                overlayManager.updateVisuals(
+                    state = _orbState.value,
+                    audioLevel = _audioLevel.value,
+                    scheme = scheme,
+                    automating = _phoneTaskRunning.value,
+                    screenWatch = _liveScreenWatch.value
+                )
+                annotationOverlay.updateTheme(scheme)
             }
         }
+    }
+
+    private fun pushOverlayVisuals() {
+        overlayManager.updateVisuals(
+            state = _orbState.value,
+            audioLevel = _audioLevel.value,
+            scheme = prefs.getHudTheme(),
+            automating = _phoneTaskRunning.value,
+            screenWatch = _liveScreenWatch.value
+        )
     }
 
     fun setAppInForeground(inForeground: Boolean) {
@@ -112,7 +157,7 @@ class JarvisController private constructor(context: Context) {
             prefs.isFloatingOrbEnabled() &&
             Settings.canDrawOverlays(appContext)
         if (shouldShow) {
-            overlayManager.updateVisuals(_orbState.value, _audioLevel.value, prefs.getHudTheme())
+            pushOverlayVisuals()
             overlayManager.show()
         } else {
             overlayManager.hide()
@@ -121,6 +166,11 @@ class JarvisController private constructor(context: Context) {
 
     fun hideOverlay() {
         overlayManager.hide()
+    }
+
+    fun destroyOverlays() {
+        overlayManager.hide()
+        annotationOverlay.destroy()
     }
 
     fun syncWakeWordServiceState() {
@@ -224,14 +274,123 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
-    fun cancelActiveTask() {
+    fun toggleLiveScreenWatch() {
+        if (_liveScreenWatch.value) {
+            setLiveScreenWatch(false)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            showTransientError("screen watch requires android 11+")
+            return
+        }
+        if (JarvisAccessibilityService.instance == null) {
+            showTransientError("enable phone control in settings")
+            return
+        }
+        if (activeSession != null) {
+            setLiveScreenWatch(true)
+            return
+        }
+        if (prefs.getApiKey().isNullOrBlank()) {
+            showTransientError("add your api key in settings")
+            return
+        }
+        if (_inputMode.value == InputMode.VOICE && !hasRecordAudioPermission()) {
+            showTransientError("mic permission needed")
+            return
+        }
+        micExecutor.execute {
+            wakeWordEngine.stopSync()
+            startLiveSessionInternal(initialMode = _inputMode.value)
+            setLiveScreenWatch(true)
+        }
+    }
+
+    fun setLiveScreenWatch(enabled: Boolean): Boolean {
+        if (!enabled) {
+            screenWatchJob?.cancel()
+            screenWatchJob = null
+            _liveScreenWatch.value = false
+            annotationOverlay.setLiveWatchBorder(false)
+            pushOverlayVisuals()
+            return true
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            showTransientError("screen watch requires android 11+")
+            return false
+        }
+        if (JarvisAccessibilityService.instance == null) {
+            showTransientError("enable phone control in settings")
+            return false
+        }
+        if (activeSession == null) {
+            return false
+        }
+        _liveScreenWatch.value = true
+        annotationOverlay.setLiveWatchBorder(true)
+        pushOverlayVisuals()
+        startScreenWatchLoop()
+        return true
+    }
+
+    private fun startScreenWatchLoop() {
+        screenWatchJob?.cancel()
+        screenWatchJob = scope.launch(Dispatchers.IO) {
+            var lastFrameHash = 0L
+            var hasLastFrame = false
+            var lastSentElapsedMs = 0L
+            try {
+                while (isActive && _liveScreenWatch.value) {
+                    val session = activeSession ?: break
+                    val screenOn = runCatching { powerManager.isInteractive }.getOrDefault(true)
+                    if (screenOn && session.isSetupComplete()) {
+                        val capture = JarvisAccessibilityService.instance?.captureScreenWithMeta(
+                            maxDim = SCREEN_WATCH_MAX_DIM,
+                            quality = SCREEN_WATCH_QUALITY
+                        )
+                        if (capture != null && !capture.blocked && capture.base64Jpeg.isNotEmpty()) {
+                            val now = SystemClock.elapsedRealtime()
+                            val changed = !hasLastFrame || capture.frameHash != lastFrameHash
+                            val keepaliveDue = now - lastSentElapsedMs >= SCREEN_WATCH_KEEPALIVE_MS
+                            if (changed || keepaliveDue) {
+                                session.sendImageFrame(capture.base64Jpeg)
+                                lastFrameHash = capture.frameHash
+                                hasLastFrame = true
+                                lastSentElapsedMs = now
+                            }
+                        }
+                    }
+                    delay(SCREEN_WATCH_INTERVAL_MS)
+                }
+            } finally {
+                if (activeSession == null) {
+                    _liveScreenWatch.value = false
+                    annotationOverlay.setLiveWatchBorder(false)
+                    pushOverlayVisuals()
+                }
+            }
+        }
+    }
+
+    fun interruptAndStopAutomation() {
         toolDispatcher.cancel()
+        setLiveScreenWatch(false)
+        annotationOverlay.clear()
+        activeSession?.interruptPlayback()
         _phoneTaskRunning.value = false
+        _hudToolStatus.value = null
         JarvisForegroundService.updateNotificationState(appContext, taskRunning = false)
+        pushOverlayVisuals()
+    }
+
+    fun cancelActiveTask() {
+        interruptAndStopAutomation()
     }
 
     fun stopAll() {
         micExecutor.execute {
+            setLiveScreenWatch(false)
+            annotationOverlay.clear()
             activeSession?.stop()
             activeSession = null
             wakeWordEngine.stopSync()
@@ -239,6 +398,7 @@ class JarvisController private constructor(context: Context) {
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
             _hudToolStatus.value = null
+            pushOverlayVisuals()
         }
     }
 
@@ -268,16 +428,18 @@ class JarvisController private constructor(context: Context) {
             toolDispatcher = toolDispatcher,
             initialInputMode = initialMode,
             initialSilentOutput = _silentOutput.value,
+            isScreenWatchActive = { _liveScreenWatch.value },
             onStateChanged = { state ->
                 _orbState.value = state
-                overlayManager.updateVisuals(state, _audioLevel.value, prefs.getHudTheme())
+                pushOverlayVisuals()
             },
             onAudioLevel = { level ->
                 _audioLevel.value = level
-                overlayManager.updateVisuals(_orbState.value, level, prefs.getHudTheme())
+                pushOverlayVisuals()
             },
             onPhoneTaskRunning = { running ->
                 _phoneTaskRunning.value = running
+                pushOverlayVisuals()
                 if (prefs.isWakeWordEnabled()) {
                     JarvisForegroundService.updateNotificationState(appContext, taskRunning = running)
                 }
@@ -331,11 +493,13 @@ class JarvisController private constructor(context: Context) {
     private fun handleSessionFinished() {
         micExecutor.execute {
             activeSession = null
+            setLiveScreenWatch(false)
+            annotationOverlay.clear()
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
             _hudToolStatus.value = null
-            overlayManager.updateVisuals(OrbState.STANDBY, 0f, prefs.getHudTheme())
+            pushOverlayVisuals()
             if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
                 JarvisForegroundService.updateNotificationState(appContext, taskRunning = false)
                 wakeWordEngine.start(
@@ -367,6 +531,10 @@ class JarvisController private constructor(context: Context) {
     companion object {
         private const val MAX_TRANSCRIPT_ENTRIES = 30
         private const val MAX_ENTRY_CHARS = 500
+        private const val SCREEN_WATCH_INTERVAL_MS = 1_200L
+        private const val SCREEN_WATCH_KEEPALIVE_MS = 5_000L
+        private const val SCREEN_WATCH_MAX_DIM = 540
+        private const val SCREEN_WATCH_QUALITY = 55
 
         @Volatile
         private var instance: JarvisController? = null

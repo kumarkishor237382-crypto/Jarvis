@@ -63,7 +63,7 @@ class JarvisForegroundService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        runCatching { JarvisController.getInstance(this).hideOverlay() }
+        runCatching { JarvisController.getInstance(this).destroyOverlays() }
         runCatching {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
