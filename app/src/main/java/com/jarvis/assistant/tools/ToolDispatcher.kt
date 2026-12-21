@@ -47,6 +47,13 @@ class ToolDispatcher(
         onTapRipple = onTapRipple
     )
     private val directTools = DirectTools(appContext)
+    private val phoneTaskAgent = PhoneTaskAgent(
+        context = appContext,
+        prefs = prefs,
+        screenInspector = screenInspector,
+        isCancelled = { automationCancelled.get() },
+        onStatusUpdate = { status -> onToolStatusChanged(status) }
+    )
     private val executor = Executors.newSingleThreadExecutor()
 
     private var stepsUsed = 0
@@ -73,6 +80,7 @@ class ToolDispatcher(
     fun cancel() {
         lastCancelledAtMs = SystemClock.elapsedRealtime()
         automationCancelled.set(true)
+        phoneTaskAgent.abortActiveCall()
     }
 
     fun isCancelled(): Boolean = automationCancelled.get()
@@ -81,7 +89,7 @@ class ToolDispatcher(
 
     fun isPhoneTaskTool(name: String): Boolean {
         return name in setOf(
-            "inspect_screen", "look_at_screen", "tap", "tap_coordinates",
+            "run_autonomous_task", "inspect_screen", "look_at_screen", "tap", "tap_coordinates",
             "type_text", "scroll", "press_key", "wait",
             "open_app", "open_url", "call_contact"
         )
@@ -138,6 +146,7 @@ class ToolDispatcher(
 
     private fun executeTool(name: String, args: JsonObject): JsonObject {
         return when (name) {
+            "run_autonomous_task" -> phoneTaskAgent.runTask(args.str("goal"))
             "inspect_screen" -> screenInspector.inspect()
             "look_at_screen" -> handleLookAtScreen()
             "highlight_screen" -> handleHighlightScreen(
@@ -319,6 +328,7 @@ class ToolDispatcher(
 
     private fun timeoutForTool(name: String): Long {
         return when (name) {
+            "run_autonomous_task" -> AUTONOMOUS_TASK_TIMEOUT_SECONDS
             "call_contact" -> PERMISSION_TOOL_TIMEOUT_SECONDS
             "look_at_screen", "tap", "tap_coordinates", "type_text", "scroll", "press_key", "wait" ->
                 AUTOMATION_TIMEOUT_SECONDS
@@ -328,6 +338,7 @@ class ToolDispatcher(
 
     private fun hudStatusForTool(name: String): String {
         return when (name) {
+            "run_autonomous_task" -> "AUTO.EXEC // INITIALIZING"
             "look_at_screen" -> "OPTICAL.SCAN // CAPTURING"
             "highlight_screen" -> "POINTER.HUD // MARKING"
             "clear_highlights" -> "POINTER.HUD // CLEARING"
@@ -457,6 +468,7 @@ class ToolDispatcher(
         private const val TOOL_TIMEOUT_SECONDS = 5L
         private const val AUTOMATION_TIMEOUT_SECONDS = 8L
         private const val PERMISSION_TOOL_TIMEOUT_SECONDS = 30L
+        private const val AUTONOMOUS_TASK_TIMEOUT_SECONDS = 90L
         private const val MAX_AUDIT_ENTRIES = 50
     }
 }

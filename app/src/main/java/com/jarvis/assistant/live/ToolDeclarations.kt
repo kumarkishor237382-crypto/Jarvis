@@ -11,6 +11,17 @@ object ToolDeclarations {
 
     fun buildFunctionDeclarations(): JsonArray {
         return JsonArray().apply {
+            add(
+                decl(
+                    "run_autonomous_task",
+                    "Autonomously complete a multi-step task on the phone (open apps, tap, type, scroll, verify) until finished. Use this whenever the user asks to perform an action on the phone.",
+                    props = mapOf(
+                        "goal" to prop("string", "Full plain-English goal to accomplish on the phone")
+                    ),
+                    required = listOf("goal")
+                )
+            )
+
             add(decl("inspect_screen", "Inspect labeled interactive elements on the current screen."))
 
             add(

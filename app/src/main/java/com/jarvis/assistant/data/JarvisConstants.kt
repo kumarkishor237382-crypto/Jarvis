@@ -34,6 +34,9 @@ object JarvisConstants {
 
     const val GEMINI_WS_ENDPOINT =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+    const val GEMINI_REST_BASE =
+        "https://generativelanguage.googleapis.com/v1beta/models"
+    const val TASK_VISION_MODEL = "gemini-2.5-flash"
 
     const val DEFAULT_VOICE = "Kore"
     val FEMALE_VOICES: Set<String> = setOf("Kore", "Aoede", "Leda", "Zephyr")

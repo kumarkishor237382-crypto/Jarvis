@@ -2,13 +2,17 @@ package com.jarvis.assistant.tools
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.google.gson.JsonObject
@@ -18,6 +22,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Inspects and acts on the foreground screen using JarvisAccessibilityService's HandlerThread.
@@ -57,12 +62,58 @@ class ScreenInspector(
         val elements: List<InspectedElement>
     )
 
+    data class CompactUiObservation(
+        val packageName: String,
+        val appName: String,
+        val keyboardOpen: Boolean,
+        val nodesSummary: String,
+        val blocked: Boolean = false
+    )
+
     @Volatile
     private var lastSnapshot: ScreenSnapshot? = null
 
+    fun observeCompactUiState(): CompactUiObservation? {
+        val service = JarvisAccessibilityService.instance ?: return null
+        val snap = runOnServiceThread(service) { captureSnapshot(service) } ?: return null
+        if (BlockedApps.isBlockedAppOrPackage(snap.packageName, snap.appName)) {
+            lastSnapshot = null
+            return CompactUiObservation(
+                packageName = snap.packageName,
+                appName = snap.appName,
+                keyboardOpen = snap.keyboardOpen,
+                nodesSummary = "",
+                blocked = true
+            )
+        }
+        val metrics = context.resources.displayMetrics
+        val w = metrics.widthPixels.coerceAtLeast(1).toFloat()
+        val h = metrics.heightPixels.coerceAtLeast(1).toFloat()
+        val sb = StringBuilder()
+        var count = 0
+        for (el in snap.elements) {
+            if (count >= MAX_AGENT_NODES) break
+            val hasUsefulLabel = el.label != "(no label)"
+            if (!el.isClickable && !el.isEditable && !el.isCheckable && !hasUsefulLabel) continue
+            val nx = ((el.bounds.centerX() / w) * 1000f).roundToInt().coerceIn(0, 1000)
+            val ny = ((el.bounds.centerY() / h) * 1000f).roundToInt().coerceIn(0, 1000)
+            val flagPart = if (el.flags.isNotEmpty()) " [${el.flags}]" else ""
+            sb.append("${el.role} \"${el.label}\"$flagPart @($nx,$ny)\n")
+            count++
+        }
+        lastSnapshot = snap
+        return CompactUiObservation(
+            packageName = snap.packageName,
+            appName = snap.appName,
+            keyboardOpen = snap.keyboardOpen,
+            nodesSummary = sb.toString().trimEnd(),
+            blocked = false
+        )
+    }
+
     fun inspect(): JsonObject {
         val service = JarvisAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
 
         val snap = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Could not read active window.")
@@ -78,7 +129,7 @@ class ScreenInspector(
 
     fun tap(number: Int, label: String, mode: String, userConfirmed: Boolean): JsonObject {
         val service = JarvisAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
 
         val prev = lastSnapshot
             ?: return errorJson("stale_screen", "Call inspect_screen before tapping.")
@@ -137,7 +188,7 @@ class ScreenInspector(
         userConfirmed: Boolean
     ): JsonObject {
         val service = JarvisAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
 
         val snap = runOnServiceThread(service) { captureSnapshot(service) }
         val fgPkg = snap?.packageName ?: runCatching {
@@ -159,8 +210,10 @@ class ScreenInspector(
         val metrics = context.resources.displayMetrics
         val w = metrics.widthPixels.coerceAtLeast(1)
         val h = metrics.heightPixels.coerceAtLeast(1)
-        val px = ((xNorm.coerceIn(0, 1000) / 1000f) * w).coerceIn(1f, (w - 1).toFloat())
-        val py = ((yNorm.coerceIn(0, 1000) / 1000f) * h).coerceIn(1f, (h - 1).toFloat())
+        val maxX = (w - 2).coerceAtLeast(1).toFloat()
+        val maxY = (h - 2).coerceAtLeast(1).toFloat()
+        val px = ((xNorm.coerceIn(0, 1000) / 1000f) * w).coerceIn(1f, maxX)
+        val py = ((yNorm.coerceIn(0, 1000) / 1000f) * h).coerceIn(1f, maxY)
 
         // Also guard if a visible accessibility node under (px, py) has a risky label.
         val hitElement = snap?.elements?.firstOrNull { el ->
@@ -175,9 +228,12 @@ class ScreenInspector(
 
         if (isCancelled()) return cancelledJson()
         onTapRipple(px, py)
-        val path = Path().apply { moveTo(px, py) }
+        val path = Path().apply {
+            moveTo(px, py)
+            lineTo(px + 1f, py + 1f)
+        }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, TAP_GESTURE_DURATION_MS))
             .build()
         val acted = dispatchGestureAndWait(service, gesture)
         if (isCancelled()) return cancelledJson()
@@ -188,6 +244,304 @@ class ScreenInspector(
         return settleAndRespond(service, fgPkg, snap?.signature.orEmpty())
     }
 
+    /**
+     * Fast normalized tap for PhoneTaskAgent (skips double-polling settleAndRespond so the agent
+     * controls its own render wait).
+     */
+    fun tapNormalizedDirect(
+        xNorm: Int,
+        yNorm: Int,
+        reason: String,
+        userConfirmed: Boolean = false
+    ): JsonObject {
+        val service = JarvisAccessibilityService.instance
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
+
+        val snap = runOnServiceThread(service) { captureSnapshot(service) }
+        val fgPkg = snap?.packageName ?: runCatching {
+            service.rootInActiveWindow?.packageName?.toString().orEmpty()
+        }.getOrDefault("")
+        val fgApp = snap?.appName ?: resolveAppLabel(fgPkg)
+
+        if (BlockedApps.isBlockedAppOrPackage(fgPkg, fgApp)) {
+            return errorJson("blocked_app", "Sensitive financial or credential app is blocked.")
+        }
+        if (BlockedApps.isRiskyTapLabel(reason) && !userConfirmed) {
+            return errorJson(
+                "needs_confirmation",
+                "Ask the user to confirm '$reason' before tapping."
+            )
+        }
+
+        val metrics = context.resources.displayMetrics
+        val w = metrics.widthPixels.coerceAtLeast(1)
+        val h = metrics.heightPixels.coerceAtLeast(1)
+        val maxX = (w - 2).coerceAtLeast(1).toFloat()
+        val maxY = (h - 2).coerceAtLeast(1).toFloat()
+        val px = ((xNorm.coerceIn(0, 1000) / 1000f) * w).coerceIn(1f, maxX)
+        val py = ((yNorm.coerceIn(0, 1000) / 1000f) * h).coerceIn(1f, maxY)
+
+        val hitElement = snap?.elements?.firstOrNull { el ->
+            el.bounds.contains(px.toInt(), py.toInt()) && BlockedApps.isRiskyTapLabel(el.label)
+        }
+        if (hitElement != null && !userConfirmed) {
+            return errorJson(
+                "needs_confirmation",
+                "Ask the user to confirm '${hitElement.label}' before tapping."
+            )
+        }
+
+        if (isCancelled()) return cancelledJson()
+        onTapRipple(px, py)
+        val path = Path().apply {
+            moveTo(px, py)
+            lineTo(px + 1f, py + 1f)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, TAP_GESTURE_DURATION_MS))
+            .build()
+        val acted = dispatchGestureAndWait(service, gesture)
+        if (isCancelled()) return cancelledJson()
+        return if (acted) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("x", xNorm.coerceIn(0, 1000))
+                addProperty("y", yNorm.coerceIn(0, 1000))
+            }
+        } else {
+            errorJson("tap_failed", "Could not tap ($xNorm, $yNorm).")
+        }
+    }
+
+    fun openAppByName(name: String): JsonObject {
+        val query = name.trim()
+        if (query.isEmpty()) return errorJson("invalid_arg", "App name is required.")
+        if (BlockedApps.isBlockedAppOrPackage(null, query)) {
+            return errorJson("blocked_app", "Opening banking, payment, wallet, or password apps is blocked.")
+        }
+
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val candidates = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
+        val normQuery = query.lowercase().replace(Regex("""[^a-z0-9]"""), "")
+
+        val matched = candidates.firstOrNull { ri ->
+            ri.loadLabel(pm)?.toString().orEmpty().equals(query, ignoreCase = true)
+        } ?: candidates.firstOrNull { ri ->
+            ri.loadLabel(pm)?.toString().orEmpty().contains(query, ignoreCase = true)
+        } ?: candidates.firstOrNull { ri ->
+            val label = ri.loadLabel(pm)?.toString().orEmpty()
+            label.length >= 3 && query.contains(label, ignoreCase = true)
+        } ?: candidates.firstOrNull { ri ->
+            val normLabel = ri.loadLabel(pm)?.toString().orEmpty()
+                .lowercase().replace(Regex("""[^a-z0-9]"""), "")
+            normQuery.isNotEmpty() && (normLabel == normQuery || normLabel.contains(normQuery))
+        } ?: candidates.firstOrNull { ri ->
+            val pkg = ri.activityInfo.packageName.lowercase()
+            normQuery.length >= 3 && pkg.contains(normQuery)
+        } ?: return errorJson("app_not_found", "No installed app matching '$query'.")
+
+        val pkg = matched.activityInfo.packageName
+        val label = matched.loadLabel(pm)?.toString().orEmpty()
+        if (BlockedApps.isBlockedAppOrPackage(pkg, label)) {
+            return errorJson("blocked_app", "Sensitive financial or credential app is blocked.")
+        }
+
+        val launch = pm.getLaunchIntentForPackage(pkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } ?: return errorJson("launch_failed", "App '$label' has no launch intent.")
+
+        return runCatching {
+            context.startActivity(launch)
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("app", label)
+                addProperty("package", pkg)
+            }
+        }.getOrElse {
+            errorJson("launch_failed", it.message ?: "Failed to launch app.")
+        }
+    }
+
+    fun pressBack(): JsonObject = performGlobalNavigationAction(
+        AccessibilityService.GLOBAL_ACTION_BACK,
+        "back"
+    )
+
+    fun pressHome(): JsonObject = performGlobalNavigationAction(
+        AccessibilityService.GLOBAL_ACTION_HOME,
+        "home"
+    )
+
+    private fun performGlobalNavigationAction(actionId: Int, keyName: String): JsonObject {
+        val service = JarvisAccessibilityService.instance
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
+        if (isCancelled()) return cancelledJson()
+        val acted = runOnServiceThread(service) {
+            service.performGlobalAction(actionId)
+        } ?: false
+        if (isCancelled()) return cancelledJson()
+        return if (acted) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("key", keyName)
+            }
+        } else {
+            errorJson("press_key_failed", "Could not press $keyName.")
+        }
+    }
+
+    fun scrollDirection(direction: String, amount: String = "step"): JsonObject {
+        val service = JarvisAccessibilityService.instance
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
+        val fgPkg = runCatching {
+            service.rootInActiveWindow?.packageName?.toString().orEmpty()
+        }.getOrDefault("")
+        if (BlockedApps.isBlockedAppOrPackage(fgPkg, resolveAppLabel(fgPkg))) {
+            return errorJson("blocked_app", "Sensitive app is blocked.")
+        }
+        if (isCancelled()) return cancelledJson()
+        val acted = runOnServiceThread(service) {
+            performScrollSwipe(service, direction.lowercase().trim(), amount.lowercase().trim())
+        } ?: false
+        if (isCancelled()) return cancelledJson()
+        return if (acted) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("direction", direction.lowercase().trim())
+            }
+        } else {
+            errorJson("scroll_failed", "Could not scroll $direction.")
+        }
+    }
+
+    fun typeTextIntoFocused(text: String, submitEnter: Boolean): JsonObject {
+        val service = JarvisAccessibilityService.instance
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
+
+        val fgPkg = runCatching {
+            service.rootInActiveWindow?.packageName?.toString().orEmpty()
+        }.getOrDefault("")
+        if (BlockedApps.isBlockedAppOrPackage(fgPkg, resolveAppLabel(fgPkg))) {
+            return errorJson("blocked_app", "Sensitive app is blocked.")
+        }
+        if (isCancelled()) return cancelledJson()
+
+        val targetInfo = runOnServiceThread(service) {
+            val root = service.rootInActiveWindow ?: return@runOnServiceThread null
+            val node = findBestEditableNode(root) ?: return@runOnServiceThread null
+            val label = extractCombinedLabel(node)
+            val isPassword = node.isPassword
+            Pair(label, isPassword)
+        } ?: return errorJson("no_input_field", "No editable or focused text field found on screen.")
+
+        if (BlockedApps.isSensitiveTextInput(targetInfo.second, targetInfo.first, text)) {
+            return errorJson("blocked_text", "Typing passwords, PINs, or payment card numbers is blocked.")
+        }
+
+        if (isCancelled()) return cancelledJson()
+        var typed = runOnServiceThread(service) {
+            val root = service.rootInActiveWindow ?: return@runOnServiceThread false
+            val node = findBestEditableNode(root) ?: return@runOnServiceThread false
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } ?: false
+
+        // Clipboard-paste fallback for WebViews / custom ROM editors that ignore ACTION_SET_TEXT.
+        if (!typed && !isCancelled()) {
+            val copied = setClipboardTextOnMain(text)
+            if (copied && !isCancelled()) {
+                Thread.sleep(60L)
+                typed = runOnServiceThread(service) {
+                    val root = service.rootInActiveWindow ?: return@runOnServiceThread false
+                    val node = findBestEditableNode(root) ?: return@runOnServiceThread false
+                    node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                    node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+                } ?: false
+            }
+        }
+
+        if (isCancelled()) return cancelledJson()
+        if (!typed) {
+            return errorJson("type_failed", "Could not type into the active input field.")
+        }
+
+        var submitted = false
+        if (submitEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !isCancelled()) {
+            Thread.sleep(80L)
+            submitted = runOnServiceThread(service) {
+                val root = service.rootInActiveWindow ?: return@runOnServiceThread false
+                val node = findBestEditableNode(root) ?: return@runOnServiceThread false
+                node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            } ?: false
+        }
+
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("submitted", submitted)
+        }
+    }
+
+    private fun findBestEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { focused ->
+            if (focused.isEditable || focused.className?.toString()?.contains("EditText", ignoreCase = true) == true) {
+                return focused
+            }
+        }
+        var firstEditable: AccessibilityNodeInfo? = null
+        var focusedEditable: AccessibilityNodeInfo? = null
+        fun walk(node: AccessibilityNodeInfo?) {
+            if (node == null || focusedEditable != null) return
+            if (node.isVisibleToUser) {
+                val isEdit = node.isEditable ||
+                    node.className?.toString()?.contains("EditText", ignoreCase = true) == true
+                if (isEdit) {
+                    if (node.isFocused) {
+                        focusedEditable = node
+                        return
+                    }
+                    if (firstEditable == null) {
+                        firstEditable = node
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                walk(node.getChild(i))
+            }
+        }
+        walk(root)
+        return focusedEditable ?: firstEditable
+    }
+
+    private fun setClipboardTextOnMain(text: String): Boolean {
+        val mainLooper = Looper.getMainLooper()
+        if (Looper.myLooper() === mainLooper) {
+            return runCatching {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("jarvis_input", text))
+                true
+            }.getOrDefault(false)
+        }
+        val latch = CountDownLatch(1)
+        val ok = AtomicBoolean(false)
+        Handler(mainLooper).post {
+            ok.set(
+                runCatching {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("jarvis_input", text))
+                    true
+                }.getOrDefault(false)
+            )
+            latch.countDown()
+        }
+        latch.await(1_000L, TimeUnit.MILLISECONDS)
+        return ok.get()
+    }
+
     fun typeText(
         number: Int,
         label: String,
@@ -196,7 +550,7 @@ class ScreenInspector(
         clearFirst: Boolean
     ): JsonObject {
         val service = JarvisAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
 
         val prev = lastSnapshot
             ?: return errorJson("stale_screen", "Call inspect_screen before typing.")
@@ -245,7 +599,7 @@ class ScreenInspector(
 
     fun scroll(direction: String, amount: String): JsonObject {
         val service = JarvisAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Active window unavailable.")
@@ -269,7 +623,7 @@ class ScreenInspector(
 
     fun pressKey(key: String): JsonObject {
         val service = JarvisAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
         val prePkg = pre?.packageName.orEmpty()
@@ -304,7 +658,7 @@ class ScreenInspector(
 
     fun waitAndInspect(ms: Long): JsonObject {
         val service = JarvisAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
 
         val prevSig = lastSnapshot?.signature.orEmpty()
         var remaining = ms.coerceIn(200L, 2500L)
@@ -529,8 +883,11 @@ class ScreenInspector(
         if (isCancelled()) return false
         // Fallback: dispatch tap gesture at element center if node action returned false.
         if (cx <= 0f || cy <= 0f) return false
-        val path = Path().apply { moveTo(cx, cy) }
-        val duration = if (longPress) 550L else 60L
+        val path = Path().apply {
+            moveTo(cx, cy)
+            lineTo(cx + 1f, cy + 1f)
+        }
+        val duration = if (longPress) 550L else TAP_GESTURE_DURATION_MS
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
             .build()
@@ -585,23 +942,31 @@ class ScreenInspector(
             if (scrollable.performAction(action)) return true
         }
 
+        return performScrollSwipe(service, direction, amount)
+    }
+
+    private fun performScrollSwipe(
+        service: JarvisAccessibilityService,
+        direction: String,
+        amount: String
+    ): Boolean {
         val metrics = context.resources.displayMetrics
         val w = metrics.widthPixels.toFloat()
         val h = metrics.heightPixels.toFloat()
-        val frac = if (amount == "page") 0.65f else 0.40f
+        val frac = if (amount == "page") 0.60f else 0.42f
         val (sx, sy, ex, ey) = when (direction) {
-            "up" -> listOf(w * 0.5f, h * 0.35f, w * 0.5f, h * (0.35f + frac))
-            "left" -> listOf(w * 0.25f, h * 0.5f, w * (0.25f + frac), h * 0.5f)
-            "right" -> listOf(w * 0.75f, h * 0.5f, w * (0.75f - frac), h * 0.5f)
-            else -> listOf(w * 0.5f, h * 0.7f, w * 0.5f, h * (0.7f - frac))
+            "up" -> listOf(w * 0.5f, h * 0.30f, w * 0.5f, h * (0.30f + frac))
+            "left" -> listOf(w * 0.22f, h * 0.5f, w * (0.22f + frac), h * 0.5f)
+            "right" -> listOf(w * 0.78f, h * 0.5f, w * (0.78f - frac), h * 0.5f)
+            else -> listOf(w * 0.5f, h * 0.72f, w * 0.5f, h * (0.72f - frac))
         }
         if (isCancelled()) return false
         val path = Path().apply {
             moveTo(sx, sy)
-            lineTo(ex.coerceIn(10f, w - 10f), ey.coerceIn(10f, h - 10f))
+            lineTo(ex.coerceIn(10f, (w - 10f).coerceAtLeast(10f)), ey.coerceIn(10f, (h - 10f).coerceAtLeast(10f)))
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, SCROLL_GESTURE_DURATION_MS))
             .build()
         return dispatchGestureAndWait(service, gesture)
     }
@@ -852,10 +1217,15 @@ class ScreenInspector(
     }
 
     companion object {
+        const val ACCESSIBILITY_OFF_HINT =
+            "Accessibility Service is OFF — re-enable Jarvis in Android Settings → Accessibility"
         private const val MAX_ELEMENTS = 60
+        private const val MAX_AGENT_NODES = 40
         private const val POLL_INTERVAL_MS = 120L
         private const val SETTLE_TIMEOUT_MS = 900L
         private const val RETRY_DELAY_MS = 120L
         private const val GESTURE_TIMEOUT_MS = 1500L
+        private const val TAP_GESTURE_DURATION_MS = 65L
+        private const val SCROLL_GESTURE_DURATION_MS = 320L
     }
 }
