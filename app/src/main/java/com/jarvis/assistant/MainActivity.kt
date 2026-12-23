@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
             val silentOutput by controller.silentOutput.collectAsState()
             val liveScreenWatch by controller.liveScreenWatch.collectAsState()
             val phoneTaskRunning by controller.phoneTaskRunning.collectAsState()
+            val councilState by controller.councilState.collectAsState()
             val transcript by controller.transcript.collectAsState()
             val transientError by controller.transientError.collectAsState()
             val hudToolStatus by controller.hudToolStatus.collectAsState()
@@ -140,6 +141,7 @@ class MainActivity : ComponentActivity() {
                                 silentOutput = silentOutput,
                                 liveScreenWatch = liveScreenWatch,
                                 phoneTaskRunning = phoneTaskRunning,
+                                councilState = councilState,
                                 transcript = transcript,
                                 onOrbTap = { controller.toggleManualSession() },
                                 onToggleHudTheme = {
@@ -154,6 +156,13 @@ class MainActivity : ComponentActivity() {
                                 onToggleSilentOutput = { controller.toggleSilentOutput() },
                                 onToggleLiveScreenWatch = { controller.toggleLiveScreenWatch() },
                                 onInterruptAutomation = { controller.interruptAndStopAutomation() },
+                                onToggleCouncil = {
+                                    if (councilState.phase != com.jarvis.assistant.service.CouncilPhase.IDLE) {
+                                        controller.stopCouncil()
+                                    } else {
+                                        controller.startCouncil()
+                                    }
+                                },
                                 onSendTextCommand = { text -> controller.sendTypedCommand(text) },
                                 onClearTranscript = { controller.clearTranscript() },
                                 onOpenSettings = { route = Route.SETTINGS }

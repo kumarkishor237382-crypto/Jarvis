@@ -13,6 +13,17 @@ object ToolDeclarations {
         return JsonArray().apply {
             add(
                 decl(
+                    "convene_council",
+                    "Summon The Council: 3 distinct colored AI mini-orbs (Logic/Cyan, Devil's Advocate/Crimson, Strategist/Gold) that inspect the screen and debate the decision out loud in different voices before giving a final verdict.",
+                    props = mapOf(
+                        "topic" to prop("string", "The question, decision, or dilemma to debate")
+                    ),
+                    required = listOf("topic")
+                )
+            )
+
+            add(
+                decl(
                     "run_autonomous_task",
                     "Autonomously complete a multi-step task on the phone (open apps, tap, type, scroll, verify) until finished. Use this whenever the user asks to perform an action on the phone.",
                     props = mapOf(

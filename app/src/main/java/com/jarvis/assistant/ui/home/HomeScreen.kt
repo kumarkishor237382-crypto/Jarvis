@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -70,6 +71,9 @@ import com.jarvis.assistant.data.InputMode
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.live.TranscriptEntry
 import com.jarvis.assistant.live.TranscriptSpeaker
+import com.jarvis.assistant.service.CouncilMember
+import com.jarvis.assistant.service.CouncilPhase
+import com.jarvis.assistant.service.CouncilUiState
 import com.jarvis.assistant.ui.orb.JarvisOrb
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.ui.theme.JarvisTypography
@@ -101,6 +105,7 @@ fun HomeScreen(
     silentOutput: Boolean = false,
     liveScreenWatch: Boolean = false,
     phoneTaskRunning: Boolean = false,
+    councilState: CouncilUiState = CouncilUiState(),
     transcript: List<TranscriptEntry> = emptyList(),
     onOrbTap: () -> Unit,
     onToggleHudTheme: () -> Unit,
@@ -108,6 +113,7 @@ fun HomeScreen(
     onToggleSilentOutput: () -> Unit = {},
     onToggleLiveScreenWatch: () -> Unit = {},
     onInterruptAutomation: () -> Unit = {},
+    onToggleCouncil: () -> Unit = {},
     onSendTextCommand: (String) -> Unit = {},
     onClearTranscript: () -> Unit = {},
     onOpenSettings: () -> Unit
@@ -249,15 +255,25 @@ fun HomeScreen(
                         .fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                            .padding(top = 12.dp, start = 4.dp, end = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        TelemetryTag(text = coreCalloutLeft, color = stateAccent)
-                        TelemetryTag(text = coreCalloutRight, color = palette.secondary)
+                    if (councilState.phase != CouncilPhase.IDLE && !Settings.canDrawOverlays(context)) {
+                        CouncilInAppBanner(
+                            state = councilState,
+                            onDismiss = onToggleCouncil,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 4.dp)
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp, start = 4.dp, end = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TelemetryTag(text = coreCalloutLeft, color = stateAccent)
+                            TelemetryTag(text = coreCalloutRight, color = palette.secondary)
+                        }
                     }
 
                     JarvisOrb(
@@ -307,6 +323,7 @@ fun HomeScreen(
                     silentOutput = silentOutput,
                     liveScreenWatch = liveScreenWatch,
                     phoneTaskRunning = phoneTaskRunning,
+                    councilActive = councilState.phase != CouncilPhase.IDLE,
                     textDraft = textDraft,
                     onTextDraftChange = { textDraft = it },
                     onSendText = {
@@ -320,6 +337,7 @@ fun HomeScreen(
                     onToggleSilentOutput = onToggleSilentOutput,
                     onToggleLiveScreenWatch = onToggleLiveScreenWatch,
                     onInterruptAutomation = onInterruptAutomation,
+                    onToggleCouncil = onToggleCouncil,
                     onHeaderLongPress = {
                         debugVisible = !debugVisible
                         if (!debugVisible) debugState = null
@@ -638,6 +656,7 @@ private fun TacticalConsolePanel(
     silentOutput: Boolean,
     liveScreenWatch: Boolean,
     phoneTaskRunning: Boolean,
+    councilActive: Boolean,
     textDraft: String,
     onTextDraftChange: (String) -> Unit,
     onSendText: () -> Unit,
@@ -645,6 +664,7 @@ private fun TacticalConsolePanel(
     onToggleSilentOutput: () -> Unit,
     onToggleLiveScreenWatch: () -> Unit,
     onInterruptAutomation: () -> Unit,
+    onToggleCouncil: () -> Unit,
     onHeaderLongPress: () -> Unit,
     onToggleSession: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -709,6 +729,15 @@ private fun TacticalConsolePanel(
                         onClick = onToggleLiveScreenWatch
                     ) { color ->
                         EyeVectorIcon(color = color, active = liveScreenWatch)
+                    }
+
+                    // The Council (3-orb multi-voice debate) toggle pill
+                    MiniIconPill(
+                        label = "CNL",
+                        color = if (councilActive) palette.accentGold else palette.secondary,
+                        onClick = onToggleCouncil
+                    ) { color ->
+                        CouncilVectorIcon(color = color, active = councilActive)
                     }
 
                     // Instant mid-task emergency stop pill when automating or streaming screen
@@ -886,6 +915,89 @@ private fun MiniIconPill(
             ),
             color = color
         )
+    }
+}
+
+@Composable
+private fun CouncilVectorIcon(color: Color, active: Boolean) {
+    Canvas(modifier = Modifier.size(12.dp)) {
+        val w = size.width
+        val h = size.height
+        val r = size.minDimension * if (active) 0.16f else 0.14f
+        val top = Offset(w * 0.5f, h * 0.22f)
+        val left = Offset(w * 0.20f, h * 0.78f)
+        val right = Offset(w * 0.80f, h * 0.78f)
+        val stroke = 1.dp.toPx()
+        drawLine(color.copy(alpha = 0.55f), top, left, stroke)
+        drawLine(color.copy(alpha = 0.55f), top, right, stroke)
+        drawLine(color.copy(alpha = 0.55f), left, right, stroke)
+        drawCircle(Color(0xFF00E5FF), r, top)
+        drawCircle(Color(0xFFFF3B5C), r, left)
+        drawCircle(Color(0xFFFFB300), r, right)
+    }
+}
+
+@Composable
+private fun CouncilInAppBanner(
+    state: CouncilUiState,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalJarvisPalette.current
+    val accent = state.activeMember?.let { Color(it.colorInt) } ?: palette.highlight
+    val shape = CutCornerShape(8.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.surface.copy(alpha = 0.92f))
+            .border(1.dp, accent.copy(alpha = 0.75f), shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "THE COUNCIL // ${state.speakerLabel.ifBlank { state.phase.name }}",
+                style = JarvisTypography.hudTelemetry.copy(fontWeight = FontWeight.Bold),
+                color = accent
+            )
+            Text(
+                text = "TAP ×",
+                style = JarvisTypography.hudTelemetry,
+                color = palette.secondary
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+            CouncilMember.entries.forEach { member ->
+                val isSpeaking = state.activeMember == member && state.phase == CouncilPhase.DEBATING
+                val memberColor = Color(member.colorInt)
+                Box(
+                    modifier = Modifier
+                        .size(if (isSpeaking) 22.dp else 16.dp)
+                        .clip(CircleShape)
+                        .background(memberColor.copy(alpha = if (isSpeaking) 0.92f else 0.35f))
+                        .border(1.5.dp, memberColor, CircleShape)
+                )
+            }
+        }
+        if (state.caption.isNotBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = state.caption,
+                style = JarvisTypography.hudTelemetry.copy(fontSize = 10.sp, letterSpacing = 0.5.sp),
+                color = palette.primary,
+                maxLines = 3
+            )
+        }
     }
 }
 

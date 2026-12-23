@@ -15,6 +15,7 @@ import com.jarvis.assistant.data.memory.MemoryRepository
 import com.jarvis.assistant.live.LiveVoiceSession
 import com.jarvis.assistant.live.TranscriptEntry
 import com.jarvis.assistant.live.TranscriptSpeaker
+import com.jarvis.assistant.tools.ScreenInspector
 import com.jarvis.assistant.tools.ToolDispatcher
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.wake.WakeWordEngine
@@ -46,6 +47,28 @@ class JarvisController private constructor(context: Context) {
     private val wakeWordEngine = WakeWordEngine(appContext)
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val annotationOverlay = JarvisAnnotationOverlay(appContext)
+    private val councilOverlay = CouncilOverlayManager(appContext) {
+        stopCouncil()
+    }
+    private val councilScreenInspector = ScreenInspector(appContext)
+
+    private val _councilState = MutableStateFlow(CouncilUiState())
+    val councilState: StateFlow<CouncilUiState> = _councilState.asStateFlow()
+
+    private val councilSession = CouncilSession(
+        context = appContext,
+        prefs = prefs,
+        screenInspector = councilScreenInspector,
+        onState = { state ->
+            _councilState.value = state
+            councilOverlay.updateState(state)
+        },
+        onFinished = {
+            if (activeSession == null) {
+                ensureWakeListeningIfStandby()
+            }
+        }
+    )
 
     private val _hudToolStatus = MutableStateFlow<String?>(null)
     val hudToolStatus: StateFlow<String?> = _hudToolStatus.asStateFlow()
@@ -79,6 +102,9 @@ class JarvisController private constructor(context: Context) {
         },
         onTapRipple = { px, py ->
             annotationOverlay.showTapRipple(px, py)
+        },
+        onConveneCouncil = { topic ->
+            startCouncil(topic)
         }
     )
 
@@ -133,6 +159,7 @@ class JarvisController private constructor(context: Context) {
                     screenWatch = _liveScreenWatch.value
                 )
                 annotationOverlay.updateTheme(scheme)
+                councilOverlay.updateTheme(scheme)
             }
         }
     }
@@ -171,6 +198,33 @@ class JarvisController private constructor(context: Context) {
     fun destroyOverlays() {
         overlayManager.hide()
         annotationOverlay.destroy()
+        councilOverlay.destroy()
+    }
+
+    fun startCouncil(topic: String = "") {
+        if (prefs.getApiKey().isNullOrBlank()) {
+            showTransientError("add your api key in settings")
+            return
+        }
+        micExecutor.execute {
+            activeSession?.stop()
+            activeSession = null
+            setLiveScreenWatch(false)
+            wakeWordEngine.stopSync()
+            _orbState.value = OrbState.STANDBY
+            _audioLevel.value = 0f
+            _phoneTaskRunning.value = false
+            _hudToolStatus.value = null
+            pushOverlayVisuals()
+            councilSession.start(topic)
+        }
+    }
+
+    fun stopCouncil() {
+        councilSession.stop()
+        councilOverlay.hide()
+        _councilState.value = CouncilUiState()
+        ensureWakeListeningIfStandby()
     }
 
     fun syncWakeWordServiceState() {
@@ -389,6 +443,9 @@ class JarvisController private constructor(context: Context) {
 
     fun stopAll() {
         micExecutor.execute {
+            councilSession.stop()
+            councilOverlay.hide()
+            _councilState.value = CouncilUiState()
             setLiveScreenWatch(false)
             annotationOverlay.clear()
             activeSession?.stop()

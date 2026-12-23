@@ -31,7 +31,8 @@ class ToolDispatcher(
     private val onShowPointer: (xNorm: Int, yNorm: Int, label: String, durationMs: Long) -> Boolean = { _, _, _, _ -> false },
     private val onClearHighlights: () -> Unit = {},
     private val onSetScreenWatch: (enabled: Boolean) -> Boolean = { false },
-    private val onTapRipple: (pixelX: Float, pixelY: Float) -> Unit = { _, _ -> }
+    private val onTapRipple: (pixelX: Float, pixelY: Float) -> Unit = { _, _ -> },
+    private val onConveneCouncil: (topic: String) -> Unit = {}
 ) {
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
@@ -146,6 +147,14 @@ class ToolDispatcher(
 
     private fun executeTool(name: String, args: JsonObject): JsonObject {
         return when (name) {
+            "convene_council" -> {
+                onConveneCouncil(args.str("topic"))
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("status", "council_convened")
+                    addProperty("note", "The Council is taking over audio to debate. Stay silent and end your turn.")
+                }
+            }
             "run_autonomous_task" -> phoneTaskAgent.runTask(args.str("goal"))
             "inspect_screen" -> screenInspector.inspect()
             "look_at_screen" -> handleLookAtScreen()
@@ -338,6 +347,7 @@ class ToolDispatcher(
 
     private fun hudStatusForTool(name: String): String {
         return when (name) {
+            "convene_council" -> "COUNCIL // CONVENING"
             "run_autonomous_task" -> "AUTO.EXEC // INITIALIZING"
             "look_at_screen" -> "OPTICAL.SCAN // CAPTURING"
             "highlight_screen" -> "POINTER.HUD // MARKING"
