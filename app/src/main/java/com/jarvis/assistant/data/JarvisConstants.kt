@@ -37,6 +37,11 @@ object JarvisConstants {
     const val GEMINI_REST_BASE =
         "https://generativelanguage.googleapis.com/v1beta/models"
     const val TASK_VISION_MODEL = "gemini-2.5-flash"
+    val REST_MODEL_FALLBACKS: List<String> = listOf(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash"
+    )
 
     const val DEFAULT_VOICE = "Kore"
     val FEMALE_VOICES: Set<String> = setOf("Kore", "Aoede", "Leda", "Zephyr")

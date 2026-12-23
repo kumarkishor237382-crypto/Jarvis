@@ -59,6 +59,8 @@ class CouncilSession(
     private var activeRouter: AudioSessionRouter? = null
     @Volatile
     private var currentState: CouncilUiState = CouncilUiState()
+    @Volatile
+    private var lastPlannerError: String = ""
 
     fun start(rawTopic: String) {
         stop()
@@ -150,15 +152,16 @@ class CouncilSession(
             language = prefs.getLanguage()
         ) ?: run {
             if (cancelled.get()) return
+            val detail = lastPlannerError.ifBlank { "Please try again." }
             emit(
                 CouncilUiState(
                     phase = CouncilPhase.VERDICT,
                     speakerLabel = "OFFLINE",
-                    caption = "Could not convene The Council right now. Please try again.",
+                    caption = "Council failed: $detail",
                     topic = topic
                 )
             )
-            delay(2_200L)
+            delay(3_200L)
             return
         }
 
@@ -232,8 +235,7 @@ class CouncilSession(
         language: String
     ): DebateScript? {
         if (cancelled.get()) return null
-        val modelId = JarvisConstants.TASK_VISION_MODEL.removePrefix("models/")
-        val url = "${JarvisConstants.GEMINI_REST_BASE}/$modelId:generateContent?key=$apiKey"
+        lastPlannerError = ""
 
         val prompt = buildString {
             append("TOPIC: ").append(topic).append('\n')
@@ -314,26 +316,46 @@ class CouncilSession(
             })
         }
 
-        val req = Request.Builder()
-            .url(url)
-            .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-
-        val call = httpClient.newCall(req)
-        activeHttpCall = call
-        return try {
-            call.execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val raw = resp.body?.string().orEmpty()
-                parseDebateScript(raw)
+        val reqBody = body.toString().toRequestBody(JSON_MEDIA_TYPE)
+        for (rawModel in JarvisConstants.REST_MODEL_FALLBACKS) {
+            if (cancelled.get()) return null
+            val modelId = rawModel.removePrefix("models/")
+            val url = "${JarvisConstants.GEMINI_REST_BASE}/$modelId:generateContent?key=$apiKey"
+            val req = Request.Builder().url(url).post(reqBody).build()
+            val call = httpClient.newCall(req)
+            activeHttpCall = call
+            try {
+                call.execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val apiMsg = extractApiError(raw)
+                        lastPlannerError = "$modelId HTTP ${resp.code}${if (apiMsg.isNotBlank()) ": $apiMsg" else ""}"
+                    } else {
+                        val parsed = parseDebateScript(raw)
+                        if (parsed != null) return parsed
+                        lastPlannerError = "$modelId invalid JSON response"
+                    }
+                }
+            } catch (e: IOException) {
+                lastPlannerError = "$modelId network (${e.javaClass.simpleName})"
+            } catch (t: Throwable) {
+                lastPlannerError = "$modelId error (${t.javaClass.simpleName})"
+            } finally {
+                if (activeHttpCall === call) activeHttpCall = null
             }
-        } catch (_: IOException) {
-            null
-        } catch (_: Throwable) {
-            null
-        } finally {
-            if (activeHttpCall === call) activeHttpCall = null
         }
+        return null
+    }
+
+    private fun extractApiError(rawBody: String): String {
+        return runCatching {
+            JsonParser.parseString(rawBody).asJsonObject
+                .getAsJsonObject("error")
+                ?.get("message")?.asString
+                ?.replace('\n', ' ')
+                ?.take(60)
+                .orEmpty()
+        }.getOrDefault("")
     }
 
     private fun parseDebateScript(rawBody: String): DebateScript? {
@@ -343,7 +365,17 @@ class CouncilSession(
         val parts = candidates.get(0).asJsonObject
             ?.getAsJsonObject("content")
             ?.getAsJsonArray("parts") ?: return null
-        var text = parts.firstOrNull()?.asJsonObject?.get("text")?.asString.orEmpty().trim()
+        var text = ""
+        for (el in parts) {
+            val part = el.asJsonObject ?: continue
+            val isThought = part.get("thought")?.asBoolean ?: false
+            if (isThought) continue
+            val txt = part.get("text")?.asString.orEmpty().trim()
+            if (txt.isNotBlank()) {
+                text = txt
+                break
+            }
+        }
         if (text.isEmpty()) return null
         if (text.startsWith("```")) {
             text = text.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()

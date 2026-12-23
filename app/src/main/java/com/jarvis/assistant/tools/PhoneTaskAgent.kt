@@ -279,8 +279,6 @@ class PhoneTaskAgent(
         history: List<String>
     ): PlannedAction? {
         if (isCancelled()) return null
-        val modelId = JarvisConstants.TASK_VISION_MODEL.removePrefix("models/")
-        val url = "${JarvisConstants.GEMINI_REST_BASE}/$modelId:generateContent?key=$apiKey"
         val bodyObj = buildRequestPayload(
             goal = goal,
             step = step,
@@ -292,28 +290,33 @@ class PhoneTaskAgent(
             history = history
         )
         val reqBody = bodyObj.toString().toRequestBody(JSON_MEDIA_TYPE)
-        val request = Request.Builder().url(url).post(reqBody).build()
-
-        val call = okHttpClient.newCall(request)
-        activeCall = call
-        return try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) {
-                    return null
+        for (rawModel in JarvisConstants.REST_MODEL_FALLBACKS) {
+            if (isCancelled()) return null
+            val modelId = rawModel.removePrefix("models/")
+            val url = "${JarvisConstants.GEMINI_REST_BASE}/$modelId:generateContent?key=$apiKey"
+            val request = Request.Builder().url(url).post(reqBody).build()
+            val call = okHttpClient.newCall(request)
+            activeCall = call
+            try {
+                call.execute().use { response ->
+                    if (response.isSuccessful) {
+                        val raw = response.body?.string().orEmpty()
+                        if (raw.isNotBlank()) {
+                            parsePlannerResponse(raw)?.let { return it }
+                        }
+                    }
                 }
-                val raw = response.body?.string().orEmpty()
-                if (raw.isBlank()) return null
-                parsePlannerResponse(raw)
-            }
-        } catch (_: IOException) {
-            null
-        } catch (_: Throwable) {
-            null
-        } finally {
-            if (activeCall === call) {
-                activeCall = null
+            } catch (_: IOException) {
+                // Try next fallback model unless cancelled.
+            } catch (_: Throwable) {
+                // Try next fallback model unless cancelled.
+            } finally {
+                if (activeCall === call) {
+                    activeCall = null
+                }
             }
         }
+        return null
     }
 
     private fun buildRequestPayload(
@@ -420,7 +423,9 @@ class PhoneTaskAgent(
 
         var jsonText = ""
         for (el in parts) {
-            val part = el.asJsonObject
+            val part = el.asJsonObject ?: continue
+            val isThought = part.get("thought")?.asBoolean ?: false
+            if (isThought) continue
             val txt = part.get("text")?.asString.orEmpty()
             if (txt.isNotBlank()) {
                 jsonText = txt.trim()
