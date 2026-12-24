@@ -317,6 +317,7 @@ class CouncilSession(
         }
 
         val reqBody = body.toString().toRequestBody(JSON_MEDIA_TYPE)
+        val errors = ArrayList<String>(JarvisConstants.REST_MODEL_FALLBACKS.size)
         for (rawModel in JarvisConstants.REST_MODEL_FALLBACKS) {
             if (cancelled.get()) return null
             val modelId = rawModel.removePrefix("models/")
@@ -329,20 +330,24 @@ class CouncilSession(
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         val apiMsg = extractApiError(raw)
-                        lastPlannerError = "$modelId HTTP ${resp.code}${if (apiMsg.isNotBlank()) ": $apiMsg" else ""}"
+                        errors.add("$modelId:${resp.code}${if (apiMsg.isNotBlank()) " $apiMsg" else ""}")
                     } else {
                         val parsed = parseDebateScript(raw)
                         if (parsed != null) return parsed
-                        lastPlannerError = "$modelId invalid JSON response"
+                        errors.add("$modelId:bad_json")
                     }
                 }
             } catch (e: IOException) {
-                lastPlannerError = "$modelId network (${e.javaClass.simpleName})"
+                errors.add("$modelId:${e.javaClass.simpleName}")
             } catch (t: Throwable) {
-                lastPlannerError = "$modelId error (${t.javaClass.simpleName})"
+                errors.add("$modelId:${t.javaClass.simpleName}")
             } finally {
                 if (activeHttpCall === call) activeHttpCall = null
             }
+        }
+        lastPlannerError = errors.firstOrNull().orEmpty().ifBlank { "All REST models failed" }
+        if (errors.size > 1) {
+            lastPlannerError = errors.joinToString(" | ").take(160)
         }
         return null
     }
