@@ -13,6 +13,36 @@ object ToolDeclarations {
         return JsonArray().apply {
             add(
                 decl(
+                    "get_system_stats",
+                    "Get the user's Solo Leveling / Stark System RPG stats: level, rank, XP, daily streak, and active quests."
+                )
+            )
+
+            add(
+                decl(
+                    "add_quest",
+                    "Add a new custom real-life quest to the user's System HUD.",
+                    props = mapOf(
+                        "title" to prop("string", "Short quest title (e.g. Finish math homework)"),
+                        "xp_reward" to prop("integer", "Optional XP reward (10..500, default 40)")
+                    ),
+                    required = listOf("title")
+                )
+            )
+
+            add(
+                decl(
+                    "complete_quest",
+                    "Mark an active quest complete, awarding XP and triggering a holographic popup.",
+                    props = mapOf(
+                        "title" to prop("string", "Quest title or ID to complete")
+                    ),
+                    required = listOf("title")
+                )
+            )
+
+            add(
+                decl(
                     "convene_council",
                     "Summon The Council: 3 distinct colored AI mini-orbs (Logic/Cyan, Devil's Advocate/Crimson, Strategist/Gold) that inspect the screen and debate the decision out loud in different voices before giving a final verdict.",
                     props = mapOf(

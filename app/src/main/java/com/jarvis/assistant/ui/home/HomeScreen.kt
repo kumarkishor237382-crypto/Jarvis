@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.InputMode
 import com.jarvis.assistant.data.JarvisConstants
+import com.jarvis.assistant.data.SystemStats
 import com.jarvis.assistant.live.TranscriptEntry
 import com.jarvis.assistant.live.TranscriptSpeaker
 import com.jarvis.assistant.service.CouncilMember
@@ -106,6 +107,7 @@ fun HomeScreen(
     liveScreenWatch: Boolean = false,
     phoneTaskRunning: Boolean = false,
     councilState: CouncilUiState = CouncilUiState(),
+    systemStats: SystemStats = SystemStats(),
     transcript: List<TranscriptEntry> = emptyList(),
     onOrbTap: () -> Unit,
     onToggleHudTheme: () -> Unit,
@@ -114,6 +116,7 @@ fun HomeScreen(
     onToggleLiveScreenWatch: () -> Unit = {},
     onInterruptAutomation: () -> Unit = {},
     onToggleCouncil: () -> Unit = {},
+    onCompleteQuest: (String) -> Unit = {},
     onSendTextCommand: (String) -> Unit = {},
     onClearTranscript: () -> Unit = {},
     onOpenSettings: () -> Unit
@@ -126,6 +129,7 @@ fun HomeScreen(
     var debugAudio by remember { mutableFloatStateOf(0.45f) }
     var pulseEnabled by remember { mutableStateOf(true) }
     var transcriptExpanded by remember { mutableStateOf(true) }
+    var questsExpanded by remember { mutableStateOf(false) }
     var textDraft by remember { mutableStateOf("") }
 
     var clockText by remember { mutableStateOf(formatClockNow()) }
@@ -246,6 +250,17 @@ fun HomeScreen(
                     clockText = clockText,
                     batteryPct = batteryPct,
                     statusColor = stateAccent
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Compact Solo Leveling / Stark System RPG Strip (tap to toggle Quests)
+                SystemRpgStrip(
+                    stats = systemStats,
+                    expanded = questsExpanded,
+                    accentColor = stateAccent,
+                    onToggleExpand = { questsExpanded = !questsExpanded },
+                    onCompleteQuest = onCompleteQuest
                 )
 
                 // Center Stage: Holographic Orb + Perimeter Callout Tags
@@ -528,6 +543,112 @@ private fun TopTelemetryBar(
                 end = Offset(size.width, y),
                 strokeWidth = 2.dp.toPx()
             )
+        }
+    }
+}
+
+@Composable
+private fun SystemRpgStrip(
+    stats: SystemStats,
+    expanded: Boolean,
+    accentColor: Color,
+    onToggleExpand: () -> Unit,
+    onCompleteQuest: (String) -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val shape = CutCornerShape(6.dp)
+    val progress = (stats.xpIntoLevel.toFloat() / stats.xpForNextLevel.coerceAtLeast(1).toFloat())
+        .coerceIn(0f, 1f)
+    val openCount = stats.quests.count { !it.completed }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.surface.copy(alpha = 0.72f))
+            .border(1.dp, palette.gridBorder, shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggleExpand
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "LVL ${stats.level} • ${stats.rank}",
+                style = JarvisTypography.hudTelemetry.copy(
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = accentColor
+            )
+            Text(
+                text = "${stats.xpIntoLevel}/${stats.xpForNextLevel} XP • ${stats.streakDays}D • Q:$openCount",
+                style = JarvisTypography.hudTelemetry.copy(fontSize = 9.sp),
+                color = palette.secondary
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(palette.divider)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .fillMaxHeight()
+                    .background(accentColor)
+            )
+        }
+
+        if (expanded && stats.quests.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                stats.quests.take(6).forEach { quest ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                enabled = !quest.completed,
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onCompleteQuest(quest.id) }
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (quest.completed) "■ ${quest.title}" else "□ ${quest.title}",
+                            style = JarvisTypography.hudTelemetry.copy(
+                                fontSize = 9.5.sp,
+                                letterSpacing = 0.5.sp
+                            ),
+                            color = if (quest.completed) palette.secondary.copy(alpha = 0.6f) else palette.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (quest.completed) "DONE" else "+${quest.xpReward}XP",
+                            style = JarvisTypography.hudTelemetry.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (quest.completed) palette.secondary.copy(alpha = 0.5f) else palette.accentGold
+                        )
+                    }
+                }
+            }
         }
     }
 }

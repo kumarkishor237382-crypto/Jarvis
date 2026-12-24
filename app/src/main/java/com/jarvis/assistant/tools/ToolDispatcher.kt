@@ -6,6 +6,7 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.data.SystemRpgEngine
 import com.jarvis.assistant.data.memory.MemoryRepository
 import com.jarvis.assistant.service.JarvisAccessibilityService
 import com.jarvis.assistant.service.JarvisNotificationListener
@@ -32,7 +33,8 @@ class ToolDispatcher(
     private val onClearHighlights: () -> Unit = {},
     private val onSetScreenWatch: (enabled: Boolean) -> Boolean = { false },
     private val onTapRipple: (pixelX: Float, pixelY: Float) -> Unit = { _, _ -> },
-    private val onConveneCouncil: (topic: String) -> Unit = {}
+    private val onConveneCouncil: (topic: String) -> Unit = {},
+    private val systemRpg: SystemRpgEngine? = null
 ) {
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
@@ -147,6 +149,9 @@ class ToolDispatcher(
 
     private fun executeTool(name: String, args: JsonObject): JsonObject {
         return when (name) {
+            "get_system_stats" -> handleGetSystemStats()
+            "add_quest" -> handleAddQuest(args.str("title"), args.int("xp_reward", 40))
+            "complete_quest" -> handleCompleteQuest(args.str("title"))
             "convene_council" -> {
                 onConveneCouncil(args.str("topic"))
                 JsonObject().apply {
@@ -155,7 +160,13 @@ class ToolDispatcher(
                     addProperty("note", "The Council is taking over audio to debate. Stay silent and end your turn.")
                 }
             }
-            "run_autonomous_task" -> phoneTaskAgent.runTask(args.str("goal"))
+            "run_autonomous_task" -> {
+                val res = phoneTaskAgent.runTask(args.str("goal"))
+                if (res.get("ok")?.asBoolean == true && res.get("status")?.asString == "done") {
+                    systemRpg?.recordEvent(SystemRpgEngine.EVENT_AUTONOMOUS_DONE)
+                }
+                res
+            }
             "inspect_screen" -> screenInspector.inspect()
             "look_at_screen" -> handleLookAtScreen()
             "highlight_screen" -> handleHighlightScreen(
@@ -345,8 +356,60 @@ class ToolDispatcher(
         }
     }
 
+    private fun handleGetSystemStats(): JsonObject {
+        val rpg = systemRpg ?: return fail("system_unavailable", "System RPG HUD is unavailable.")
+        val s = rpg.getStats()
+        val arr = JsonArray()
+        for (q in s.quests) {
+            arr.add(JsonObject().apply {
+                addProperty("id", q.id)
+                addProperty("title", q.title)
+                addProperty("xp", q.xpReward)
+                addProperty("completed", q.completed)
+                addProperty("daily", q.isDaily)
+            })
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("level", s.level)
+            addProperty("rank", s.rank)
+            addProperty("total_xp", s.totalXp)
+            addProperty("xp_into_level", s.xpIntoLevel)
+            addProperty("xp_for_next_level", s.xpForNextLevel)
+            addProperty("streak_days", s.streakDays)
+            add("quests", arr)
+        }
+    }
+
+    private fun handleAddQuest(title: String, xpReward: Int): JsonObject {
+        val rpg = systemRpg ?: return fail("system_unavailable", "System RPG HUD is unavailable.")
+        val created = rpg.addQuest(title, xpReward)
+            ?: return fail("invalid_arg", "Quest title is required.")
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("id", created.id)
+            addProperty("title", created.title)
+            addProperty("xp_reward", created.xpReward)
+        }
+    }
+
+    private fun handleCompleteQuest(query: String): JsonObject {
+        val rpg = systemRpg ?: return fail("system_unavailable", "System RPG HUD is unavailable.")
+        val done = rpg.completeQuest(query)
+            ?: return fail("quest_not_found", "No open quest matching '$query'.")
+        val stats = rpg.getStats()
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("completed", done.title)
+            addProperty("xp_awarded", done.xpReward)
+            addProperty("level", stats.level)
+            addProperty("rank", stats.rank)
+        }
+    }
+
     private fun hudStatusForTool(name: String): String {
         return when (name) {
+            "get_system_stats", "add_quest", "complete_quest" -> "SYSTEM.HUD // UPDATING"
             "convene_council" -> "COUNCIL // CONVENING"
             "run_autonomous_task" -> "AUTO.EXEC // INITIALIZING"
             "look_at_screen" -> "OPTICAL.SCAN // CAPTURING"
@@ -393,6 +456,7 @@ class ToolDispatcher(
             content = content,
             importance = importance
         )
+        systemRpg?.recordEvent(SystemRpgEngine.EVENT_MEMORY_SAVED)
         return JsonObject().apply {
             addProperty("ok", true)
             addProperty("key", saved.memoryKey)

@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity() {
             val liveScreenWatch by controller.liveScreenWatch.collectAsState()
             val phoneTaskRunning by controller.phoneTaskRunning.collectAsState()
             val councilState by controller.councilState.collectAsState()
+            val systemStats by controller.systemRpg.statsFlow.collectAsState()
             val transcript by controller.transcript.collectAsState()
             val transientError by controller.transientError.collectAsState()
             val hudToolStatus by controller.hudToolStatus.collectAsState()
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
                                 liveScreenWatch = liveScreenWatch,
                                 phoneTaskRunning = phoneTaskRunning,
                                 councilState = councilState,
+                                systemStats = systemStats,
                                 transcript = transcript,
                                 onOrbTap = { controller.toggleManualSession() },
                                 onToggleHudTheme = {
@@ -162,6 +164,9 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         controller.startCouncil()
                                     }
+                                },
+                                onCompleteQuest = { questId ->
+                                    controller.systemRpg.completeQuest(questId)
                                 },
                                 onSendTextCommand = { text -> controller.sendTypedCommand(text) },
                                 onClearTranscript = { controller.clearTranscript() },

@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.data.InputMode
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.data.SystemRpgEngine
 import com.jarvis.assistant.data.memory.MemoryRepository
 import com.jarvis.assistant.live.LiveVoiceSession
 import com.jarvis.assistant.live.TranscriptEntry
@@ -41,6 +42,11 @@ class JarvisController private constructor(context: Context) {
     val prefs = JarvisPreferences(appContext)
     val memoryRepository = MemoryRepository(appContext)
 
+    private val systemHudOverlay = SystemHudOverlay(appContext)
+    val systemRpg = SystemRpgEngine(appContext) { popup ->
+        systemHudOverlay.showPopup(popup)
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val micExecutor = Executors.newSingleThreadExecutor()
 
@@ -64,6 +70,7 @@ class JarvisController private constructor(context: Context) {
             councilOverlay.updateState(state)
         },
         onFinished = {
+            systemRpg.recordEvent(SystemRpgEngine.EVENT_COUNCIL_DONE)
             if (activeSession == null) {
                 ensureWakeListeningIfStandby()
             }
@@ -105,7 +112,8 @@ class JarvisController private constructor(context: Context) {
         },
         onConveneCouncil = { topic ->
             startCouncil(topic)
-        }
+        },
+        systemRpg = systemRpg
     )
 
     private val _orbState = MutableStateFlow(OrbState.STANDBY)
@@ -160,6 +168,7 @@ class JarvisController private constructor(context: Context) {
                 )
                 annotationOverlay.updateTheme(scheme)
                 councilOverlay.updateTheme(scheme)
+                systemHudOverlay.updateTheme(scheme)
             }
         }
     }
@@ -199,6 +208,7 @@ class JarvisController private constructor(context: Context) {
         overlayManager.hide()
         annotationOverlay.destroy()
         councilOverlay.destroy()
+        systemHudOverlay.destroy()
     }
 
     fun startCouncil(topic: String = "") {
@@ -513,6 +523,7 @@ class JarvisController private constructor(context: Context) {
             onSessionFinished = { handleSessionFinished() }
         )
         activeSession = session
+        systemRpg.recordEvent(SystemRpgEngine.EVENT_VOICE_CHECKIN)
         session.start()
     }
 
