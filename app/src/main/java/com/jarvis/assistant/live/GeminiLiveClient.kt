@@ -53,6 +53,7 @@ class GeminiLiveClient(
     private var webSocket: WebSocket? = null
     @Volatile
     private var lastServerErrorText: String = ""
+    private val isClosed = AtomicBoolean(false)
 
     fun connect(
         apiKey: String,
@@ -66,6 +67,7 @@ class GeminiLiveClient(
         allowNonBlockingTools: Boolean = true,
         listener: Listener
     ) {
+        isClosed.set(false)
         lastServerErrorText = ""
         connectInternal(
             apiKey = apiKey,
@@ -77,8 +79,10 @@ class GeminiLiveClient(
             languageCode = languageCode,
             affectiveDialog = affectiveDialog,
             allowNonBlockingTools = allowNonBlockingTools,
+            allowExtendedVad = true,
             affectiveRetried = false,
             nonBlockingRetried = false,
+            vadRetried = false,
             listener = listener
         )
     }
@@ -93,8 +97,10 @@ class GeminiLiveClient(
         languageCode: String?,
         affectiveDialog: Boolean,
         allowNonBlockingTools: Boolean,
+        allowExtendedVad: Boolean,
         affectiveRetried: Boolean,
         nonBlockingRetried: Boolean,
+        vadRetried: Boolean,
         listener: Listener
     ) {
         val url = "${JarvisConstants.GEMINI_WS_ENDPOINT}?key=$apiKey"
@@ -105,7 +111,7 @@ class GeminiLiveClient(
 
         val ws = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                if (webSocket !== ws) return
+                if (isClosed.get() || (webSocket != null && webSocket !== ws)) return
                 val setupPayload = buildSetupPayload(
                     model = normalizedModel,
                     voiceName = voiceName,
@@ -114,33 +120,34 @@ class GeminiLiveClient(
                     enableWebSearch = enableWebSearch,
                     languageCode = languageCode,
                     affectiveDialog = affectiveDialog,
-                    allowNonBlockingTools = allowNonBlockingTools
+                    allowNonBlockingTools = allowNonBlockingTools,
+                    allowExtendedVad = allowExtendedVad
                 )
                 ws.send(gson.toJson(setupPayload))
             }
 
             override fun onMessage(ws: WebSocket, text: String) {
-                if (webSocket !== ws) return
+                if (isClosed.get() || (webSocket != null && webSocket !== ws)) return
                 handleJsonMessage(text, setupCompleted, listener)
             }
 
             override fun onMessage(ws: WebSocket, bytes: ByteString) {
-                if (webSocket !== ws) return
+                if (isClosed.get() || (webSocket != null && webSocket !== ws)) return
                 // Gemini Live sends UTF-8 JSON inside binary WebSocket frames.
                 handleJsonMessage(bytes.utf8(), setupCompleted, listener)
             }
 
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
                 ws.close(code, reason)
-                if (webSocket !== ws || !terminalNotified.compareAndSet(false, true)) return
+                if (isClosed.get() || (webSocket != null && webSocket !== ws) || !terminalNotified.compareAndSet(false, true)) return
                 if (maybeRetrySetupFallback(code, reason, setupCompleted.get())) return
-                listener.onClosed(code, reason)
+                listener.onClosed(code, reason.ifBlank { lastServerErrorText })
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
-                if (webSocket !== ws || !terminalNotified.compareAndSet(false, true)) return
+                if (isClosed.get() || (webSocket != null && webSocket !== ws) || !terminalNotified.compareAndSet(false, true)) return
                 if (maybeRetrySetupFallback(code, reason, setupCompleted.get())) return
-                listener.onClosed(code, reason)
+                listener.onClosed(code, reason.ifBlank { lastServerErrorText })
             }
 
             private fun maybeRetrySetupFallback(code: Int, reason: String, wasSetupDone: Boolean): Boolean {
@@ -158,8 +165,10 @@ class GeminiLiveClient(
                         languageCode = languageCode,
                         affectiveDialog = false,
                         allowNonBlockingTools = allowNonBlockingTools,
+                        allowExtendedVad = allowExtendedVad,
                         affectiveRetried = true,
                         nonBlockingRetried = nonBlockingRetried,
+                        vadRetried = vadRetried,
                         listener = listener
                     )
                     return true
@@ -178,8 +187,37 @@ class GeminiLiveClient(
                         languageCode = languageCode,
                         affectiveDialog = affectiveDialog,
                         allowNonBlockingTools = false,
+                        allowExtendedVad = allowExtendedVad,
                         affectiveRetried = affectiveRetried,
                         nonBlockingRetried = true,
+                        vadRetried = vadRetried,
+                        listener = listener
+                    )
+                    return true
+                }
+                if (allowExtendedVad && !vadRetried && (
+                        combined.contains("sensitivity") ||
+                            combined.contains("prefix_padding") ||
+                            combined.contains("prefixpadding") ||
+                            combined.contains("automatic_activity_detection") ||
+                            combined.contains("automaticactivitydetection")
+                        )
+                ) {
+                    lastServerErrorText = ""
+                    connectInternal(
+                        apiKey = apiKey,
+                        model = normalizedModel,
+                        voiceName = voiceName,
+                        systemInstruction = systemInstruction,
+                        includeTools = includeTools,
+                        enableWebSearch = enableWebSearch,
+                        languageCode = languageCode,
+                        affectiveDialog = affectiveDialog,
+                        allowNonBlockingTools = allowNonBlockingTools,
+                        allowExtendedVad = false,
+                        affectiveRetried = affectiveRetried,
+                        nonBlockingRetried = nonBlockingRetried,
+                        vadRetried = true,
                         listener = listener
                     )
                     return true
@@ -188,11 +226,13 @@ class GeminiLiveClient(
             }
 
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
-                if (webSocket !== ws || !terminalNotified.compareAndSet(false, true)) return
+                if (isClosed.get() || (webSocket != null && webSocket !== ws) || !terminalNotified.compareAndSet(false, true)) return
                 val httpCode = response?.code
+                val respMsg = response?.message.orEmpty().trim()
                 val msg = when {
+                    httpCode != null && respMsg.isNotEmpty() -> "http $httpCode: ${respMsg.take(60)}"
                     httpCode != null -> "http $httpCode"
-                    !t.message.isNullOrBlank() -> t.message!!.take(32).lowercase()
+                    !t.message.isNullOrBlank() -> t.message!!.take(90).lowercase()
                     else -> "socket failed"
                 }
                 val isTransient = httpCode == null || httpCode >= 500 || httpCode == 429
@@ -296,6 +336,7 @@ class GeminiLiveClient(
     }
 
     fun close(code: Int = 1000, reason: String = "done") {
+        isClosed.set(true)
         val ws = webSocket
         webSocket = null
         ws?.close(code, reason)
@@ -311,7 +352,8 @@ class GeminiLiveClient(
 
         if (root.has("error")) {
             val errObj = runCatching { root.getAsJsonObject("error") }.getOrNull()
-            lastServerErrorText = errObj?.get("message")?.asString.orEmpty()
+            lastServerErrorText = errObj?.get("message")?.asString?.takeIf { it.isNotBlank() }
+                ?: raw.take(160)
         }
 
         if (root.has("setupComplete")) {
@@ -403,7 +445,8 @@ class GeminiLiveClient(
         enableWebSearch: Boolean,
         languageCode: String?,
         affectiveDialog: Boolean,
-        allowNonBlockingTools: Boolean
+        allowNonBlockingTools: Boolean,
+        allowExtendedVad: Boolean
     ): JsonObject {
         val prebuilt = JsonObject().apply { addProperty("voiceName", voiceName) }
         val voiceConfig = JsonObject().apply { add("prebuiltVoiceConfig", prebuilt) }
@@ -433,10 +476,14 @@ class GeminiLiveClient(
             }
             val vad = JsonObject().apply {
                 addProperty("disabled", false)
-                addProperty("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
-                addProperty("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                addProperty("prefixPaddingMs", 250)
-                addProperty("silenceDurationMs", 550)
+                if (allowExtendedVad) {
+                    addProperty("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                    addProperty("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
+                    addProperty("prefixPaddingMs", 250)
+                    addProperty("silenceDurationMs", 550)
+                } else {
+                    addProperty("silenceDurationMs", 600)
+                }
             }
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", vad)
@@ -467,6 +514,8 @@ class GeminiLiveClient(
         return JsonObject().apply { add("setup", setup) }
     }
 
+    data class ConnectionTestResult(val ok: Boolean, val detail: String)
+
     companion object {
         private const val MAX_QUEUED_AUDIO_FRAMES = 40
 
@@ -479,10 +528,17 @@ class GeminiLiveClient(
         suspend fun testConnection(
             apiKey: String,
             model: String = JarvisConstants.DEFAULT_MODEL
-        ): Boolean {
-            val trimmed = apiKey.trim()
-            if (trimmed.isEmpty()) return false
-            val result = CompletableDeferred<Boolean>()
+        ): Boolean = testConnectionDetailed(apiKey, model).ok
+
+        suspend fun testConnectionDetailed(
+            apiKey: String,
+            model: String = JarvisConstants.DEFAULT_MODEL
+        ): ConnectionTestResult {
+            val trimmed = apiKey.filterNot { it.isWhitespace() }
+            if (trimmed.isEmpty()) {
+                return ConnectionTestResult(false, "empty api key")
+            }
+            val result = CompletableDeferred<ConnectionTestResult>()
             val client = GeminiLiveClient()
             client.connect(
                 apiKey = trimmed,
@@ -490,9 +546,11 @@ class GeminiLiveClient(
                 voiceName = JarvisConstants.DEFAULT_VOICE,
                 systemInstruction = "",
                 includeTools = false,
+                affectiveDialog = false,
+                allowNonBlockingTools = false,
                 listener = object : Listener {
                     override fun onSetupComplete() {
-                        result.complete(true)
+                        result.complete(ConnectionTestResult(true, "ok"))
                     }
                     override fun onAudioChunk(pcmBytes: ByteArray) {}
                     override fun onInterrupted() {}
@@ -501,16 +559,23 @@ class GeminiLiveClient(
                     override fun onToolCalls(calls: List<FunctionCallItem>) {}
                     override fun onGoAway() {}
                     override fun onClosed(code: Int, reason: String) {
-                        result.complete(false)
+                        val cleaned = reason.trim().take(120)
+                        val detail = when {
+                            code != 1000 && code != 1001 && cleaned.isNotEmpty() -> "ws $code: $cleaned"
+                            code != 1000 && code != 1001 -> "ws $code"
+                            else -> "closed ($code)"
+                        }
+                        result.complete(ConnectionTestResult(false, detail))
                     }
                     override fun onFailure(errorSummary: String, isTransient: Boolean) {
-                        result.complete(false)
+                        result.complete(ConnectionTestResult(false, errorSummary.ifBlank { "socket failed" }))
                     }
                 }
             )
-            val ok = withTimeoutOrNull(9_000L) { result.await() } ?: false
+            val outcome = withTimeoutOrNull(12_000L) { result.await() }
+                ?: ConnectionTestResult(false, "timeout (12s) - check network/vpn")
             client.close()
-            return ok
+            return outcome
         }
     }
 }

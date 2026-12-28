@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.live.GeminiLiveClient
 import com.jarvis.assistant.ui.theme.JarvisTypography
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
@@ -51,6 +52,7 @@ fun ApiKeyEntryView(
     val onePx = with(LocalDensity.current) { 1.toDp() }
 
     var draft by remember { mutableStateOf(initialKey) }
+    var testOk by remember { mutableStateOf<Boolean?>(null) }
     var testStatus by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
 
@@ -89,7 +91,8 @@ fun ApiKeyEntryView(
             BasicTextField(
                 value = draft,
                 onValueChange = {
-                    draft = it.trim()
+                    draft = it.filterNot { ch -> ch.isWhitespace() }
+                    testOk = null
                     testStatus = null
                 },
                 singleLine = true,
@@ -108,40 +111,52 @@ fun ApiKeyEntryView(
             verticalAlignment = Alignment.CenterVertically
         ) {
             MonoTextAction("paste") {
-                val clipText = clipboard.getText()?.text?.trim()
+                val clipText = clipboard.getText()?.text?.filterNot { it.isWhitespace() }
                 if (!clipText.isNullOrEmpty()) {
                     draft = clipText
+                    testOk = null
                     testStatus = null
                 }
             }
 
             MonoTextAction("clear") {
                 draft = ""
+                testOk = null
                 testStatus = null
                 onClear()
             }
 
             MonoTextAction(if (testing) "testing..." else "test") {
                 if (testing || draft.isBlank()) {
-                    if (draft.isBlank()) testStatus = "failed"
+                    if (draft.isBlank()) {
+                        testOk = false
+                        testStatus = "failed: empty api key"
+                    }
                     return@MonoTextAction
                 }
                 testing = true
+                testOk = null
                 testStatus = null
                 scope.launch {
-                    val ok = GeminiLiveClient.testConnection(draft, selectedModel)
-                    testStatus = if (ok) "ok" else "failed"
+                    val res = GeminiLiveClient.testConnectionDetailed(draft, selectedModel)
+                    testOk = res.ok
+                    testStatus = if (res.ok) {
+                        "ok [${JarvisConstants.modelShortTag(selectedModel)}]"
+                    } else {
+                        "failed [${JarvisConstants.modelShortTag(selectedModel)}]: ${res.detail}"
+                    }
                     testing = false
                 }
             }
+        }
 
-            testStatus?.let { status ->
-                Text(
-                    text = status,
-                    style = JarvisTypography.statusMono,
-                    color = if (status == "ok") palette.accentCyan else palette.accentAlert
-                )
-            }
+        testStatus?.let { status ->
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = status,
+                style = JarvisTypography.statusMono,
+                color = if (testOk == true) palette.accentCyan else palette.accentAlert
+            )
         }
 
         Spacer(modifier = Modifier.weight(1f))
