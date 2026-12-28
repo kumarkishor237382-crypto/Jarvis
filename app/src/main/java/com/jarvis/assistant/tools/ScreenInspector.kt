@@ -70,8 +70,174 @@ class ScreenInspector(
         val blocked: Boolean = false
     )
 
+    data class MarkedNode(
+        val id: Int,
+        val role: String,
+        val label: String,
+        val bounds: Rect,
+        val isClickable: Boolean,
+        val isCheckable: Boolean,
+        val isEditable: Boolean,
+        val flags: String
+    )
+
+    data class SetOfMarkResult(
+        val packageName: String,
+        val appName: String,
+        val keyboardOpen: Boolean,
+        val signature: String,
+        val nodes: List<MarkedNode>,
+        val blocked: Boolean = false
+    )
+
     @Volatile
     private var lastSnapshot: ScreenSnapshot? = null
+
+    fun collectSetOfMarkNodes(): SetOfMarkResult? {
+        val service = JarvisAccessibilityService.instance ?: return null
+        val snap = runOnServiceThread(service) { captureSnapshot(service) } ?: return null
+        if (BlockedApps.isBlockedAppOrPackage(snap.packageName, snap.appName)) {
+            lastSnapshot = null
+            return SetOfMarkResult(
+                packageName = snap.packageName,
+                appName = snap.appName,
+                keyboardOpen = snap.keyboardOpen,
+                signature = "",
+                nodes = emptyList(),
+                blocked = true
+            )
+        }
+        val metrics = context.resources.displayMetrics
+        val sw = metrics.widthPixels.coerceAtLeast(1)
+        val sh = metrics.heightPixels.coerceAtLeast(1)
+        val seenKeys = HashSet<String>(MAX_SOM_NODES)
+        val marked = ArrayList<MarkedNode>(MAX_SOM_NODES)
+
+        for (el in snap.elements) {
+            if (marked.size >= MAX_SOM_NODES) break
+            if (!el.isClickable && !el.isCheckable && !el.isEditable) continue
+            val r = el.bounds
+            if (r.right <= 0 || r.bottom <= 0 || r.left >= sw || r.top >= sh) continue
+            if (r.width() < 12 || r.height() < 12) continue
+            val dedupeKey = "${r.left / 12},${r.top / 12},${r.right / 12},${r.bottom / 12}"
+            if (!seenKeys.add(dedupeKey)) continue
+            marked.add(
+                MarkedNode(
+                    id = marked.size + 1,
+                    role = el.role,
+                    label = el.label,
+                    bounds = Rect(r),
+                    isClickable = el.isClickable,
+                    isCheckable = el.isCheckable,
+                    isEditable = el.isEditable,
+                    flags = el.flags
+                )
+            )
+        }
+        lastSnapshot = snap
+        return SetOfMarkResult(
+            packageName = snap.packageName,
+            appName = snap.appName,
+            keyboardOpen = snap.keyboardOpen,
+            signature = snap.signature,
+            nodes = marked,
+            blocked = false
+        )
+    }
+
+    fun currentUiSignature(): String {
+        val service = JarvisAccessibilityService.instance ?: return ""
+        val snap = runOnServiceThread(service) { captureSnapshot(service) } ?: return ""
+        return snap.signature
+    }
+
+    fun tapNodeById(
+        node: MarkedNode,
+        longPress: Boolean,
+        reason: String
+    ): JsonObject {
+        val service = JarvisAccessibilityService.instance
+            ?: return errorJson("accessibility_disabled", ACCESSIBILITY_OFF_HINT)
+
+        val fgPkg = runCatching {
+            service.rootInActiveWindow?.packageName?.toString().orEmpty()
+        }.getOrDefault("")
+        if (BlockedApps.isBlockedAppOrPackage(fgPkg, resolveAppLabel(fgPkg))) {
+            return errorJson("blocked_app", "Sensitive financial or credential app is blocked.")
+        }
+
+        if (BlockedApps.isRiskyTapLabel(node.label) || BlockedApps.isRiskyTapLabel(reason)) {
+            return errorJson(
+                "needs_confirmation",
+                "Ask the user to confirm '${node.label.ifBlank { reason }}' before tapping."
+            )
+        }
+
+        val metrics = context.resources.displayMetrics
+        val w = metrics.widthPixels.coerceAtLeast(1)
+        val h = metrics.heightPixels.coerceAtLeast(1)
+        val cx = node.bounds.centerX().toFloat().coerceIn(1f, (w - 2).coerceAtLeast(1).toFloat())
+        val cy = node.bounds.centerY().toFloat().coerceIn(1f, (h - 2).coerceAtLeast(1).toFloat())
+
+        if (isCancelled()) return cancelledJson()
+        onTapRipple(cx, cy)
+
+        val path = Path().apply {
+            moveTo(cx, cy)
+            lineTo(cx + 1f, cy + 1f)
+        }
+        val duration = if (longPress) 550L else TAP_GESTURE_DURATION_MS
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
+            .build()
+        var acted = dispatchGestureAndWait(service, gesture)
+
+        // Fallback to Accessibility node ACTION_CLICK / ACTION_LONG_CLICK if gesture failed.
+        if (!acted && !isCancelled()) {
+            acted = runOnServiceThread(service) {
+                val root = service.rootInActiveWindow ?: return@runOnServiceThread false
+                val targetNode = findExactBoundsNode(root, node.bounds) ?: return@runOnServiceThread false
+                val actionId = if (longPress) {
+                    AccessibilityNodeInfo.ACTION_LONG_CLICK
+                } else {
+                    AccessibilityNodeInfo.ACTION_CLICK
+                }
+                targetNode.performAction(actionId)
+            } ?: false
+        }
+
+        if (isCancelled()) return cancelledJson()
+        return if (acted) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("id", node.id)
+                addProperty("label", node.label)
+            }
+        } else {
+            errorJson("tap_failed", "Could not tap ID [${node.id}] (${node.label}).")
+        }
+    }
+
+    fun typeIntoNodeById(
+        node: MarkedNode,
+        text: String,
+        pressEnter: Boolean
+    ): JsonObject {
+        val tapRes = tapNodeById(node, longPress = false, reason = "focus input ${node.label}")
+        if (tapRes.get("status")?.asString == "cancelled_by_user") return tapRes
+        if (tapRes.get("error")?.asString == "blocked_app") return tapRes
+        if (tapRes.get("error")?.asString == "needs_confirmation") return tapRes
+
+        // Wait 250 ms (chunked for instant cancel) so soft keyboard & focus settle before typing.
+        var remaining = 250L
+        while (remaining > 0L) {
+            if (isCancelled()) return cancelledJson()
+            val slice = minOf(remaining, 100L)
+            Thread.sleep(slice)
+            remaining -= slice
+        }
+        return typeTextIntoFocused(text, pressEnter)
+    }
 
     fun observeCompactUiState(): CompactUiObservation? {
         val service = JarvisAccessibilityService.instance ?: return null
@@ -1221,6 +1387,7 @@ class ScreenInspector(
             "Accessibility Service is OFF — re-enable Jarvis in Android Settings → Accessibility"
         private const val MAX_ELEMENTS = 60
         private const val MAX_AGENT_NODES = 40
+        private const val MAX_SOM_NODES = 45
         private const val POLL_INTERVAL_MS = 120L
         private const val SETTLE_TIMEOUT_MS = 900L
         private const val RETRY_DELAY_MS = 120L

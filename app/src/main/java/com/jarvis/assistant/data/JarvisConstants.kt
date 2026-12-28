@@ -2,7 +2,9 @@ package com.jarvis.assistant.data
 
 enum class HudColorScheme(val label: String) {
     STARK_CYAN("Stark Cyan"),
-    JARVIS_GOLD("Jarvis Gold")
+    JARVIS_GOLD("Jarvis Gold"),
+    SHADOW_MONARCH("Shadow Monarch"),
+    MARK_85_CRIMSON("Mark 85 Crimson")
 }
 
 enum class InputMode(val label: String) {

@@ -34,7 +34,9 @@ class ToolDispatcher(
     private val onSetScreenWatch: (enabled: Boolean) -> Boolean = { false },
     private val onTapRipple: (pixelX: Float, pixelY: Float) -> Unit = { _, _ -> },
     private val onConveneCouncil: (topic: String) -> Unit = {},
-    private val systemRpg: SystemRpgEngine? = null
+    private val systemRpg: SystemRpgEngine? = null,
+    private val onSkydiveProgress: (step: Int, maxSteps: Int, thought: String) -> Unit = { _, _, _ -> },
+    private val onSkydiveEnded: () -> Unit = {}
 ) {
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
@@ -55,7 +57,9 @@ class ToolDispatcher(
         prefs = prefs,
         screenInspector = screenInspector,
         isCancelled = { automationCancelled.get() },
-        onStatusUpdate = { status -> onToolStatusChanged(status) }
+        onStatusUpdate = { status -> onToolStatusChanged(status) },
+        onSkydiveProgress = onSkydiveProgress,
+        onSkydiveEnded = onSkydiveEnded
     )
     private val executor = Executors.newSingleThreadExecutor()
 

@@ -153,12 +153,9 @@ class MainActivity : ComponentActivity() {
                                 transcript = transcript,
                                 onOrbTap = { controller.toggleManualSession() },
                                 onToggleHudTheme = {
-                                    val next = if (hudScheme == HudColorScheme.STARK_CYAN) {
-                                        HudColorScheme.JARVIS_GOLD
-                                    } else {
-                                        HudColorScheme.STARK_CYAN
-                                    }
-                                    controller.prefs.setHudTheme(next)
+                                    val all = HudColorScheme.entries
+                                    val nextIdx = (all.indexOf(hudScheme) + 1) % all.size
+                                    controller.prefs.setHudTheme(all[nextIdx])
                                 },
                                 onToggleInputMode = { controller.toggleInputMode() },
                                 onToggleSilentOutput = { controller.toggleSilentOutput() },
@@ -220,12 +217,9 @@ class MainActivity : ComponentActivity() {
                                     controller.prefs.setAffectiveDialogEnabled(enabled)
                                 },
                                 onToggleHudTheme = {
-                                    val next = if (hudScheme == HudColorScheme.STARK_CYAN) {
-                                        HudColorScheme.JARVIS_GOLD
-                                    } else {
-                                        HudColorScheme.STARK_CYAN
-                                    }
-                                    controller.prefs.setHudTheme(next)
+                                    val all = HudColorScheme.entries
+                                    val nextIdx = (all.indexOf(hudScheme) + 1) % all.size
+                                    controller.prefs.setHudTheme(all[nextIdx])
                                 },
                                 onSaveUserName = { name -> controller.prefs.setUserName(name) },
                                 onCycleLanguage = {

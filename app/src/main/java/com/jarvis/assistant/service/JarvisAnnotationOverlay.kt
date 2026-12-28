@@ -294,11 +294,28 @@ class JarvisAnnotationOverlay(context: Context) {
             if (w <= 0f || h <= 0f) return
 
             val now = SystemClock.uptimeMillis()
-            val isGold = currentScheme == HudColorScheme.JARVIS_GOLD
-            val accentColor = if (isGold) COLOR_GOLD else COLOR_CYAN
-            val secondaryColor = if (isGold) COLOR_GOLD_SECONDARY else COLOR_CYAN_SECONDARY
-            val surfaceColor = if (isGold) COLOR_GOLD_SURFACE else COLOR_CYAN_SURFACE
-            val textColor = if (isGold) COLOR_GOLD_TEXT else COLOR_CYAN_TEXT
+            val accentColor = when (currentScheme) {
+                HudColorScheme.JARVIS_GOLD -> COLOR_GOLD
+                HudColorScheme.SHADOW_MONARCH -> COLOR_VIOLET
+                HudColorScheme.MARK_85_CRIMSON -> COLOR_CRIMSON
+                HudColorScheme.STARK_CYAN -> COLOR_CYAN
+            }
+            val secondaryColor = when (currentScheme) {
+                HudColorScheme.JARVIS_GOLD -> COLOR_GOLD_SECONDARY
+                HudColorScheme.SHADOW_MONARCH -> COLOR_VIOLET_SECONDARY
+                HudColorScheme.MARK_85_CRIMSON -> COLOR_CRIMSON_SECONDARY
+                HudColorScheme.STARK_CYAN -> COLOR_CYAN_SECONDARY
+            }
+            val surfaceColor = when (currentScheme) {
+                HudColorScheme.JARVIS_GOLD -> COLOR_GOLD_SURFACE
+                HudColorScheme.SHADOW_MONARCH -> COLOR_VIOLET_SURFACE
+                HudColorScheme.MARK_85_CRIMSON -> COLOR_CRIMSON_SURFACE
+                HudColorScheme.STARK_CYAN -> COLOR_CYAN_SURFACE
+            }
+            val textColor = when (currentScheme) {
+                HudColorScheme.JARVIS_GOLD -> COLOR_GOLD_TEXT
+                else -> COLOR_CYAN_TEXT
+            }
 
             getLocationOnScreen(viewLocation)
             val offsetX = viewLocation[0].toFloat()
@@ -533,9 +550,17 @@ class JarvisAnnotationOverlay(context: Context) {
         private val COLOR_CYAN_SURFACE = Color.parseColor("#091326")
         private val COLOR_CYAN_TEXT = Color.parseColor("#F0F9FF")
 
-        private val COLOR_GOLD = Color.parseColor("#FFB300")
-        private val COLOR_GOLD_SECONDARY = Color.parseColor("#FF6F00")
-        private val COLOR_GOLD_SURFACE = Color.parseColor("#1A1205")
+        private val COLOR_GOLD = Color.parseColor("#FFB800")
+        private val COLOR_GOLD_SECONDARY = Color.parseColor("#CC7A00")
+        private val COLOR_GOLD_SURFACE = Color.parseColor("#140D03")
         private val COLOR_GOLD_TEXT = Color.parseColor("#FFFBEB")
+
+        private val COLOR_VIOLET = Color.parseColor("#9D4EDD")
+        private val COLOR_VIOLET_SECONDARY = Color.parseColor("#00D4FF")
+        private val COLOR_VIOLET_SURFACE = Color.parseColor("#0E071A")
+
+        private val COLOR_CRIMSON = Color.parseColor("#FF2A4B")
+        private val COLOR_CRIMSON_SECONDARY = Color.parseColor("#FFB800")
+        private val COLOR_CRIMSON_SURFACE = Color.parseColor("#19070B")
     }
 }

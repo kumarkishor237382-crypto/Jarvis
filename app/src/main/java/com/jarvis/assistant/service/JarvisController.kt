@@ -53,6 +53,9 @@ class JarvisController private constructor(context: Context) {
     private val wakeWordEngine = WakeWordEngine(appContext)
     private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
     private val annotationOverlay = JarvisAnnotationOverlay(appContext)
+    private val skydivePillOverlay = SkydivePillOverlay(appContext) {
+        interruptAndStopAutomation()
+    }
     private val councilOverlay = CouncilOverlayManager(appContext) {
         stopCouncil()
     }
@@ -113,7 +116,13 @@ class JarvisController private constructor(context: Context) {
         onConveneCouncil = { topic ->
             startCouncil(topic)
         },
-        systemRpg = systemRpg
+        systemRpg = systemRpg,
+        onSkydiveProgress = { step, maxSteps, thought ->
+            skydivePillOverlay.showOrUpdate(step, maxSteps, thought)
+        },
+        onSkydiveEnded = {
+            skydivePillOverlay.hide()
+        }
     )
 
     private val _orbState = MutableStateFlow(OrbState.STANDBY)
@@ -167,6 +176,7 @@ class JarvisController private constructor(context: Context) {
                     screenWatch = _liveScreenWatch.value
                 )
                 annotationOverlay.updateTheme(scheme)
+                skydivePillOverlay.updateTheme(scheme)
                 councilOverlay.updateTheme(scheme)
                 systemHudOverlay.updateTheme(scheme)
             }
@@ -207,6 +217,7 @@ class JarvisController private constructor(context: Context) {
     fun destroyOverlays() {
         overlayManager.hide()
         annotationOverlay.destroy()
+        skydivePillOverlay.destroy()
         councilOverlay.destroy()
         systemHudOverlay.destroy()
     }
@@ -440,6 +451,7 @@ class JarvisController private constructor(context: Context) {
         toolDispatcher.cancel()
         setLiveScreenWatch(false)
         annotationOverlay.clear()
+        skydivePillOverlay.hide()
         activeSession?.interruptPlayback()
         _phoneTaskRunning.value = false
         _hudToolStatus.value = null
@@ -458,6 +470,7 @@ class JarvisController private constructor(context: Context) {
             _councilState.value = CouncilUiState()
             setLiveScreenWatch(false)
             annotationOverlay.clear()
+            skydivePillOverlay.hide()
             activeSession?.stop()
             activeSession = null
             wakeWordEngine.stopSync()

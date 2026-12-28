@@ -34,40 +34,79 @@ data class JarvisPalette(
     val accentIndigo: Color,
     val accentGold: Color,
     val accentAlert: Color,
+    val liveDot: Color,
     val isDark: Boolean
 )
 
 val StarkCyanPalette = JarvisPalette(
     scheme = HudColorScheme.STARK_CYAN,
-    background = Color(0xFF030712),
-    surface = Color(0xCC091326),
-    primary = Color(0xFFF0F9FF),
-    secondary = Color(0xFF7FA6C9),
+    background = Color(0xFF03060A),
+    surface = Color(0xC7060D16),
+    primary = Color(0xFFF0FAFF),
+    secondary = Color(0xFF7CA7C8),
     divider = Color(0x3800E5FF),
-    gridBorder = Color(0x4700E5FF),
+    gridBorder = Color(0x5200E5FF),
     accentCyan = Color(0xFF00E5FF),
-    accentBlue = Color(0xFF007BFF),
-    highlight = Color(0xFFA5F3FC),
-    accentIndigo = Color(0xFF091326),
-    accentGold = Color(0xFFFFB300),
-    accentAlert = Color(0xFFFF3B5C),
+    accentBlue = Color(0xFF0088CC),
+    highlight = Color(0xFFE0FFFF),
+    accentIndigo = Color(0xFF061321),
+    accentGold = Color(0xFFFFB800),
+    accentAlert = Color(0xFFFF2A4B),
+    liveDot = Color(0xFF00FF88),
     isDark = true
 )
 
 val JarvisGoldPalette = JarvisPalette(
     scheme = HudColorScheme.JARVIS_GOLD,
-    background = Color(0xFF0B0702),
-    surface = Color(0xCC1A1205),
+    background = Color(0xFF060401),
+    surface = Color(0xC7140D03),
     primary = Color(0xFFFFFBEB),
     secondary = Color(0xFFC9A978),
-    divider = Color(0x38FFB300),
-    gridBorder = Color(0x47FFB300),
-    accentCyan = Color(0xFFFFB300),
-    accentBlue = Color(0xFFFF6F00),
-    highlight = Color(0xFFFFE082),
-    accentIndigo = Color(0xFF1A1205),
-    accentGold = Color(0xFFFFB300),
-    accentAlert = Color(0xFFFF3B5C),
+    divider = Color(0x38FFB800),
+    gridBorder = Color(0x52FFB800),
+    accentCyan = Color(0xFFFFB800),
+    accentBlue = Color(0xFFCC7A00),
+    highlight = Color(0xFFFFF3C4),
+    accentIndigo = Color(0xFF1A1104),
+    accentGold = Color(0xFFFFB800),
+    accentAlert = Color(0xFFFF2A4B),
+    liveDot = Color(0xFF00FF88),
+    isDark = true
+)
+
+val ShadowMonarchPalette = JarvisPalette(
+    scheme = HudColorScheme.SHADOW_MONARCH,
+    background = Color(0xFF05020A),
+    surface = Color(0xC70E071A),
+    primary = Color(0xFFF5F0FF),
+    secondary = Color(0xFFA78BFA),
+    divider = Color(0x389D4EDD),
+    gridBorder = Color(0x529D4EDD),
+    accentCyan = Color(0xFF9D4EDD),
+    accentBlue = Color(0xFF00D4FF),
+    highlight = Color(0xFFE0F7FF),
+    accentIndigo = Color(0xFF160B29),
+    accentGold = Color(0xFF00D4FF),
+    accentAlert = Color(0xFFFF2A4B),
+    liveDot = Color(0xFF00FF88),
+    isDark = true
+)
+
+val Mark85CrimsonPalette = JarvisPalette(
+    scheme = HudColorScheme.MARK_85_CRIMSON,
+    background = Color(0xFF090204),
+    surface = Color(0xC719070B),
+    primary = Color(0xFFFFF1F3),
+    secondary = Color(0xFFC98A95),
+    divider = Color(0x38FF2A4B),
+    gridBorder = Color(0x52FF2A4B),
+    accentCyan = Color(0xFFFF2A4B),
+    accentBlue = Color(0xFFFFB800),
+    highlight = Color(0xFFFFE5B4),
+    accentIndigo = Color(0xFF21070C),
+    accentGold = Color(0xFFFFB800),
+    accentAlert = Color(0xFFFF2A4B),
+    liveDot = Color(0xFF00FF88),
     isDark = true
 )
 
@@ -85,6 +124,7 @@ val LightStarkCyanPalette = JarvisPalette(
     accentIndigo = Color(0xFFE3EEF9),
     accentGold = Color(0xFFB36B00),
     accentAlert = Color(0xFFD92647),
+    liveDot = Color(0xFF00A859),
     isDark = false
 )
 
@@ -102,6 +142,7 @@ val LightJarvisGoldPalette = JarvisPalette(
     accentIndigo = Color(0xFFFEF3C7),
     accentGold = Color(0xFFC77700),
     accentAlert = Color(0xFFD92647),
+    liveDot = Color(0xFF00A859),
     isDark = false
 )
 
@@ -145,6 +186,8 @@ fun JarvisTheme(
 ) {
     val palette = when {
         isDark && hudScheme == HudColorScheme.JARVIS_GOLD -> JarvisGoldPalette
+        isDark && hudScheme == HudColorScheme.SHADOW_MONARCH -> ShadowMonarchPalette
+        isDark && hudScheme == HudColorScheme.MARK_85_CRIMSON -> Mark85CrimsonPalette
         isDark -> StarkCyanPalette
         hudScheme == HudColorScheme.JARVIS_GOLD -> LightJarvisGoldPalette
         else -> LightStarkCyanPalette

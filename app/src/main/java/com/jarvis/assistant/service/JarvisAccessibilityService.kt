@@ -163,6 +163,75 @@ class JarvisAccessibilityService : AccessibilityService() {
         return captured
     }
 
+    /**
+     * Captures a scaled software ARGB_8888 bitmap for Set-of-Mark annotation.
+     * Caller MUST recycle the returned Bitmap inside a finally block.
+     */
+    fun captureScreenBitmap(maxDim: Int = 720): Bitmap? {
+        val fgPackage = runCatching { rootInActiveWindow?.packageName?.toString().orEmpty() }.getOrDefault("")
+        if (BlockedApps.isBlockedAppOrPackage(fgPackage, null)) return null
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+
+        val latch = CountDownLatch(1)
+        var resultBitmap: Bitmap? = null
+
+        runCatching {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        var hwBitmap: Bitmap? = null
+                        var softBitmap: Bitmap? = null
+                        try {
+                            val hwBuffer = screenshot.hardwareBuffer
+                            try {
+                                hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, screenshot.colorSpace)
+                            } finally {
+                                hwBuffer.close()
+                            }
+                            val wrapped = hwBitmap ?: return
+                            softBitmap = wrapped.copy(Bitmap.Config.ARGB_8888, false) ?: return
+                            wrapped.recycle()
+                            hwBitmap = null
+
+                            val origW = softBitmap.width
+                            val origH = softBitmap.height
+                            val longest = max(origW, origH)
+                            if (longest > maxDim && longest > 0) {
+                                val scale = maxDim.toFloat() / longest.toFloat()
+                                val targetW = (origW * scale).roundToInt().coerceAtLeast(1)
+                                val targetH = (origH * scale).roundToInt().coerceAtLeast(1)
+                                val scaled = Bitmap.createScaledBitmap(softBitmap, targetW, targetH, true)
+                                softBitmap.recycle()
+                                softBitmap = null
+                                resultBitmap = scaled
+                            } else {
+                                resultBitmap = softBitmap
+                                softBitmap = null
+                            }
+                        } catch (_: Throwable) {
+                            // Ignore screenshot conversion errors safely.
+                        } finally {
+                            runCatching { hwBitmap?.recycle() }
+                            runCatching { softBitmap?.recycle() }
+                            latch.countDown()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        latch.countDown()
+                    }
+                }
+            )
+        }.onFailure {
+            latch.countDown()
+        }
+
+        latch.await(3, TimeUnit.SECONDS)
+        return resultBitmap
+    }
+
     private fun computeFastHash(bytes: ByteArray): Long {
         val len = bytes.size
         var h = len.toLong() * -7046029254386353131L
