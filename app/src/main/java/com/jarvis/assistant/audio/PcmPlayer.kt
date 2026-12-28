@@ -4,6 +4,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Process
+import android.os.SystemClock
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -12,9 +13,11 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 
 /**
- * Streams 24 kHz mono 16-bit PCM audio on an urgent-audio thread with instant barge-in flush.
+ * Streams 24 kHz mono 16-bit PCM audio on an urgent-audio thread with HD media output option,
+ * ~80 ms jitter pre-buffering, zero-allocation 10 ms fade-in, and smooth fade-out barge-in.
  */
 class PcmPlayer(
+    private val hdAudio: Boolean = true,
     private val onLevel: (Float) -> Unit,
     private val onPlaybackStateChanged: (Boolean) -> Unit
 ) {
@@ -23,9 +26,16 @@ class PcmPlayer(
 
     private val generation = AtomicInteger(0)
     private val queue = LinkedBlockingQueue<AudioChunk>()
+    private val bufferedBytes = AtomicInteger(0)
+    private val turnEndSignaled = AtomicBoolean(false)
     private val running = AtomicBoolean(false)
     private val activelyWriting = AtomicBoolean(false)
     private val lastAudioEndMs = AtomicLong(0L)
+    private val trackControlLock = Any()
+
+    // Pre-allocated scratch buffer for zero-allocation 10 ms fade-in scaling.
+    private val writeScratch = ByteArray(LEVEL_SLICE_BYTES)
+    private var fadeInSamplesRemaining = 0
 
     private var track: AudioTrack? = null
     private var playThread: Thread? = null
@@ -38,8 +48,13 @@ class PcmPlayer(
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(SAMPLE_RATE / 5)
 
+        val usage = if (hdAudio) {
+            AudioAttributes.USAGE_MEDIA
+        } else {
+            AudioAttributes.USAGE_VOICE_COMMUNICATION
+        }
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(usage)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -63,19 +78,44 @@ class PcmPlayer(
 
         val thread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+            var inTurnPlayback = false
             while (running.get()) {
                 val chunk = queue.poll(50, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
                     if (activelyWriting.getAndSet(false)) {
+                        inTurnPlayback = false
+                        turnEndSignaled.set(false)
                         lastAudioEndMs.set(System.currentTimeMillis())
                         onLevel(0f)
                         onPlaybackStateChanged(false)
                     }
                     continue
                 }
+                bufferedBytes.addAndGet(-chunk.pcm.size)
                 if (chunk.generation != generation.get()) {
+                    inTurnPlayback = false
                     continue
                 }
+
+                if (!inTurnPlayback) {
+                    // ~80 ms jitter pre-buffer before starting a new response turn.
+                    val prebufferDeadline = SystemClock.elapsedRealtime() + PREBUFFER_MAX_WAIT_MS
+                    val firstChunkGen = chunk.generation
+                    while (running.get() &&
+                        firstChunkGen == generation.get() &&
+                        !turnEndSignaled.get() &&
+                        (bufferedBytes.get() + chunk.pcm.size) < PREBUFFER_BYTES &&
+                        SystemClock.elapsedRealtime() < prebufferDeadline
+                    ) {
+                        Thread.sleep(8)
+                    }
+                    if (!running.get() || firstChunkGen != generation.get()) {
+                        continue
+                    }
+                    inTurnPlayback = true
+                    fadeInSamplesRemaining = FADE_SAMPLES
+                }
+
                 if (!activelyWriting.getAndSet(true)) {
                     onPlaybackStateChanged(true)
                 }
@@ -90,22 +130,50 @@ class PcmPlayer(
 
     fun enqueue(pcmBytes: ByteArray) {
         if (!running.get() || pcmBytes.isEmpty()) return
+        turnEndSignaled.set(false)
+        bufferedBytes.addAndGet(pcmBytes.size)
         queue.offer(AudioChunk(generation.get(), pcmBytes))
     }
 
     /**
-     * Immediately interrupts playback on barge-in: increments generation, drains queue,
-     * and calls pause() + flush() + play().
+     * Signals that the current response turn finished sending audio so short replies skip
+     * waiting for the full 80 ms jitter pre-buffer.
+     */
+    fun markTurnComplete() {
+        turnEndSignaled.set(true)
+    }
+
+    /**
+     * Immediately interrupts playback on barge-in with a quick 10 ms volume fade-out ramp
+     * before pause() + flush() + play() to eliminate speaker pops.
      */
     fun interrupt() {
+        val wasActive = activelyWriting.get()
         generation.incrementAndGet()
         queue.clear()
-        val t = track
-        if (t != null && t.state == AudioTrack.STATE_INITIALIZED) {
-            runCatching {
-                t.pause()
-                t.flush()
-                t.play()
+        bufferedBytes.set(0)
+        turnEndSignaled.set(false)
+
+        synchronized(trackControlLock) {
+            val t = track
+            if (t != null && t.state == AudioTrack.STATE_INITIALIZED) {
+                runCatching {
+                    if (wasActive) {
+                        // Thread-safe 10 ms linear fade-out ramp without concurrent write() calls.
+                        t.setVolume(0.75f)
+                        Thread.sleep(2)
+                        t.setVolume(0.50f)
+                        Thread.sleep(3)
+                        t.setVolume(0.25f)
+                        Thread.sleep(2)
+                        t.setVolume(0.0f)
+                        Thread.sleep(3)
+                    }
+                    t.pause()
+                    t.flush()
+                    t.setVolume(1.0f)
+                    t.play()
+                }
             }
         }
         activelyWriting.set(false)
@@ -129,16 +197,20 @@ class PcmPlayer(
         running.set(false)
         generation.incrementAndGet()
         queue.clear()
+        bufferedBytes.set(0)
+        turnEndSignaled.set(false)
         runCatching { playThread?.join(500) }
         playThread = null
-        val t = track
-        track = null
-        if (t != null) {
-            runCatching {
-                t.pause()
-                t.flush()
-                t.stop()
-                t.release()
+        synchronized(trackControlLock) {
+            val t = track
+            track = null
+            if (t != null) {
+                runCatching {
+                    t.pause()
+                    t.flush()
+                    t.stop()
+                    t.release()
+                }
             }
         }
         activelyWriting.set(false)
@@ -151,12 +223,37 @@ class PcmPlayer(
         val data = chunk.pcm
         while (offset < data.size && running.get() && chunk.generation == generation.get()) {
             val sliceLen = minOf(LEVEL_SLICE_BYTES, data.size - offset)
-            onLevel(computeRmsLevel(data, offset, sliceLen))
+            val srcArray: ByteArray
+            val srcOffset: Int
+
+            if (fadeInSamplesRemaining > 0 && sliceLen >= 2) {
+                System.arraycopy(data, offset, writeScratch, 0, sliceLen)
+                var i = 0
+                while (i + 1 < sliceLen && fadeInSamplesRemaining > 0) {
+                    val done = FADE_SAMPLES - fadeInSamplesRemaining + 1
+                    val gain = done.toFloat() / FADE_SAMPLES.toFloat()
+                    val lo = writeScratch[i].toInt() and 0xFF
+                    val hi = writeScratch[i + 1].toInt()
+                    val sample = (hi shl 8) or lo
+                    val scaled = (sample * gain).toInt().coerceIn(-32768, 32767)
+                    writeScratch[i] = (scaled and 0xFF).toByte()
+                    writeScratch[i + 1] = ((scaled ushr 8) and 0xFF).toByte()
+                    fadeInSamplesRemaining--
+                    i += 2
+                }
+                srcArray = writeScratch
+                srcOffset = 0
+            } else {
+                srcArray = data
+                srcOffset = offset
+            }
+
+            onLevel(computeRmsLevel(srcArray, srcOffset, sliceLen))
             var sliceWritten = 0
             while (sliceWritten < sliceLen && running.get() && chunk.generation == generation.get()) {
                 val written = audioTrack.write(
-                    data,
-                    offset + sliceWritten,
+                    srcArray,
+                    srcOffset + sliceWritten,
                     sliceLen - sliceWritten,
                     AudioTrack.WRITE_BLOCKING
                 )
@@ -188,5 +285,8 @@ class PcmPlayer(
     companion object {
         const val SAMPLE_RATE = 24_000
         private const val LEVEL_SLICE_BYTES = 960 // 20 ms @ 24 kHz mono 16-bit
+        private const val PREBUFFER_BYTES = 3_840 // ~80 ms @ 24 kHz mono 16-bit
+        private const val PREBUFFER_MAX_WAIT_MS = 100L
+        private const val FADE_SAMPLES = 240 // 10 ms @ 24 kHz
     }
 }

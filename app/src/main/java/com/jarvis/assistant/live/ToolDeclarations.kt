@@ -2,6 +2,7 @@ package com.jarvis.assistant.live
 
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.jarvis.assistant.data.JarvisConstants
 
 /**
  * Builds Gemini Live functionDeclarations for vision, screen automation, notifications,
@@ -9,7 +10,15 @@ import com.google.gson.JsonObject
  */
 object ToolDeclarations {
 
-    fun buildFunctionDeclarations(): JsonArray {
+    fun buildFunctionDeclarations(
+        model: String = JarvisConstants.DEFAULT_MODEL,
+        allowNonBlocking: Boolean = true
+    ): JsonArray {
+        val normalized = JarvisConstants.normalizeModel(model)
+        val useNonBlocking = allowNonBlocking && (
+            normalized == JarvisConstants.MODEL_GEMINI_LIVE_1 ||
+                normalized == JarvisConstants.MODEL_GEMINI_4_LIVE
+            )
         return JsonArray().apply {
             add(
                 decl(
@@ -59,7 +68,8 @@ object ToolDeclarations {
                     props = mapOf(
                         "goal" to prop("string", "Full plain-English goal to accomplish on the phone")
                     ),
-                    required = listOf("goal")
+                    required = listOf("goal"),
+                    nonBlocking = useNonBlocking
                 )
             )
 
@@ -71,7 +81,8 @@ object ToolDeclarations {
                     "Capture a live screenshot of the screen and send it for visual inspection when accessibility elements are missing or unlabeled.",
                     props = mapOf(
                         "reason" to prop("string", "Optional short reason for inspecting visually")
-                    )
+                    ),
+                    nonBlocking = useNonBlocking
                 )
             )
 
@@ -250,7 +261,8 @@ object ToolDeclarations {
                     "Read recent non-sensitive notifications such as WhatsApp or SMS messages.",
                     props = mapOf(
                         "app_filter" to prop("string", "Optional app or sender filter (e.g. whatsapp, messages)")
-                    )
+                    ),
+                    nonBlocking = useNonBlocking
                 )
             )
 
@@ -346,11 +358,15 @@ object ToolDeclarations {
         name: String,
         description: String,
         props: Map<String, JsonObject> = emptyMap(),
-        required: List<String> = emptyList()
+        required: List<String> = emptyList(),
+        nonBlocking: Boolean = false
     ): JsonObject {
         return JsonObject().apply {
             addProperty("name", name)
             addProperty("description", description)
+            if (nonBlocking) {
+                addProperty("behavior", "NON_BLOCKING")
+            }
             if (props.isNotEmpty()) {
                 val params = JsonObject().apply {
                     addProperty("type", "object")

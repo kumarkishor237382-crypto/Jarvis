@@ -10,6 +10,19 @@ enum class InputMode(val label: String) {
     TEXT("TEXT")
 }
 
+enum class VoiceAccent(val label: String, val languageCode: String?) {
+    AUTO("Auto", null),
+    BRITISH("British (en-GB)", "en-GB"),
+    AMERICAN("American (en-US)", "en-US"),
+    INDIAN("Indian (en-IN)", "en-IN")
+}
+
+enum class PersonalityVibe(val label: String) {
+    NATURAL_BRO("Natural Bro"),
+    CLASSIC_JARVIS("Classic Jarvis"),
+    CHILL_DIRECT("Chill & Direct")
+}
+
 /**
  * Core app-wide constants for wake phrases, HUD themes, Gemini Live models, and voices.
  */
@@ -44,15 +57,15 @@ object JarvisConstants {
     )
 
     const val DEFAULT_VOICE = "Kore"
-    val FEMALE_VOICES: Set<String> = setOf("Kore", "Aoede", "Leda", "Zephyr")
+    val FEMALE_VOICES: Set<String> = setOf("Kore", "Aoede", "Leda", "Fola", "Zephyr")
     val ALL_VOICES: List<String> = listOf(
-        "Aoede",
         "Charon",
-        "Kore",
         "Fenrir",
         "Puck",
-        "Leda",
         "Orus",
+        "Aoede",
+        "Kore",
+        "Fola",
         "Zephyr"
     )
 

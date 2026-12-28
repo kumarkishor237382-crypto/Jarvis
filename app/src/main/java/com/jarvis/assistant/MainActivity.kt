@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
+import com.jarvis.assistant.data.PersonalityVibe
+import com.jarvis.assistant.data.VoiceAccent
 import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.service.JarvisTileService
 import com.jarvis.assistant.ui.home.HomeScreen
@@ -92,6 +94,10 @@ class MainActivity : ComponentActivity() {
             val maskedKey by controller.prefs.maskedApiKeyFlow.collectAsState()
             val selectedModel by controller.prefs.modelFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
+            val voiceAccent by controller.prefs.voiceAccentFlow.collectAsState()
+            val personalityVibe by controller.prefs.personalityVibeFlow.collectAsState()
+            val hdAudioEnabled by controller.prefs.hdAudioEnabledFlow.collectAsState()
+            val affectiveDialogEnabled by controller.prefs.affectiveDialogEnabledFlow.collectAsState()
             val userName by controller.prefs.userNameFlow.collectAsState()
             val language by controller.prefs.languageFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
@@ -177,6 +183,10 @@ class MainActivity : ComponentActivity() {
                                 maskedApiKey = maskedKey,
                                 selectedModel = selectedModel,
                                 selectedVoice = selectedVoice,
+                                voiceAccent = voiceAccent,
+                                personalityVibe = personalityVibe,
+                                hdAudioEnabled = hdAudioEnabled,
+                                affectiveDialogEnabled = affectiveDialogEnabled,
                                 hudScheme = hudScheme,
                                 userName = userName,
                                 language = language,
@@ -193,6 +203,22 @@ class MainActivity : ComponentActivity() {
                                     controller.prefs.setModel(models[nextIdx])
                                 },
                                 onOpenVoicePicker = { route = Route.VOICE_PICKER },
+                                onCycleAccent = {
+                                    val all = VoiceAccent.entries
+                                    val nextIdx = (all.indexOf(voiceAccent) + 1) % all.size
+                                    controller.prefs.setVoiceAccent(all[nextIdx])
+                                },
+                                onCyclePersonalityVibe = {
+                                    val all = PersonalityVibe.entries
+                                    val nextIdx = (all.indexOf(personalityVibe) + 1) % all.size
+                                    controller.prefs.setPersonalityVibe(all[nextIdx])
+                                },
+                                onToggleHdAudio = { enabled ->
+                                    controller.prefs.setHdAudioEnabled(enabled)
+                                },
+                                onToggleAffectiveDialog = { enabled ->
+                                    controller.prefs.setAffectiveDialogEnabled(enabled)
+                                },
                                 onToggleHudTheme = {
                                     val next = if (hudScheme == HudColorScheme.STARK_CYAN) {
                                         HudColorScheme.JARVIS_GOLD

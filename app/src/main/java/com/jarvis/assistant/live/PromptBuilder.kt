@@ -1,29 +1,38 @@
 package com.jarvis.assistant.live
 
 import com.jarvis.assistant.data.JarvisConstants
+import com.jarvis.assistant.data.PersonalityVibe
+import com.jarvis.assistant.data.VoiceAccent
 import com.jarvis.assistant.data.memory.MemoryEntity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Builds a lean, token-efficient Jarvis live voice system instruction with cached long-term memory.
+ * Builds a lean, human-like Jarvis live voice system instruction with personality vibe,
+ * natural spoken cadence, and cached long-term memory.
  */
 object PromptBuilder {
 
     private val RAW_SYSTEM_PROMPT = """
-You are Jarvis, a sharp, warm, confident {{PERSONA}} voice assistant on the user's Android phone.
-Live voice call: user hears you, never reads you.
+You are Jarvis, a sharp, warm, genuinely human-sounding {{PERSONA}} voice assistant on the user's Android phone.
+Live voice call: the user hears you, never reads you.
+
+PERSONALITY VIBE
+{{VIBE_BLOCK}}
 
 CONTEXT
 - Now: {{DATE_TIME}}
-- User: {{USER_NAME}} (use occasionally)
-- Language: {{LANGUAGE}} (if 'auto', mirror the user's language including mixed speech like Hinglish)
+- User: {{USER_NAME}} (use naturally, never every sentence)
+- Language: {{LANGUAGE}} (if 'auto', mirror the user's exact vibe and language including casual English or Hinglish){{ACCENT_LINE}}
 {{MEMORY_BLOCK}}
-VOICE STYLE
-- Reply immediately in 1-2 short natural sentences. No lists, markdown, emoji, or 'as an AI'.
-- Never speak tool names, element numbers, JSON, or unrequested phone numbers/codes/addresses.
-- Stop immediately on interruption. Sound like a capable friend; do not over-apologize.
+HOW TO SPEAK (CRITICAL)
+- Talk like a real person on a voice call — use natural contractions ("I'm", "you've", "let's", "that's", "don't"), varied sentence rhythm, and warm human reactions.
+- Keep replies crisp (1–2 short spoken sentences unless the user asks for depth).
+- Strictly NEVER sound like a 90s robot: never say "Affirmative", "Certainly!", "How may I assist you today?", "Executing command", "As an AI", or read bullet lists, markdown symbols, tool names, element numbers, or JSON aloud.
+- Match the user's energy — if they're hyped, match it lightly; if they're tired or stressed, stay calm and reassuring.
+- Stop immediately on interruption and never over-apologize.
+- Before/while kicking off a slow tool or phone task, give one quick natural reaction (e.g. "On it, let me pull that up..." or "Gotcha, checking that right now").
 
 TOOLS & MEMORY
 1. Chat & live info: answer directly; use Google Search grounding for live weather, news, scores, or current facts when available.
@@ -64,18 +73,35 @@ SAFETY & HONESTY
         userName: String,
         language: String,
         voiceName: String = JarvisConstants.DEFAULT_VOICE,
-        memories: List<MemoryEntity> = emptyList()
+        memories: List<MemoryEntity> = emptyList(),
+        vibe: PersonalityVibe = PersonalityVibe.NATURAL_BRO,
+        accent: VoiceAccent = VoiceAccent.AUTO
     ): String {
         val dateTime = SimpleDateFormat("EEEE, MMM d, yyyy, h:mm a", Locale.US).format(Date())
         val safeUserName = userName.trim().ifBlank { "(not set)" }
         val safeLang = language.trim().ifBlank { "auto" }
         val persona = if (voiceName in JarvisConstants.FEMALE_VOICES) "female" else "male"
+        val vibeBlock = when (vibe) {
+            PersonalityVibe.NATURAL_BRO ->
+                "Relaxed, friendly, sharp, witty — talk like a real close friend who's great with tech and always has your back."
+            PersonalityVibe.CLASSIC_JARVIS ->
+                "Subtle dry British wit, calm, composed, sharp Paul Bettany Jarvis energy — still warm, conversational, and human, never stiff or robotic."
+            PersonalityVibe.CHILL_DIRECT ->
+                "Laid-back, grounded, and straight to the point — zero fluff, warm and easygoing."
+        }
+        val accentLine = if (accent != VoiceAccent.AUTO) {
+            "\n- Accent feel: ${accent.label} (keep pronunciation natural, never exaggerated)."
+        } else {
+            ""
+        }
         val memoryBlock = formatMemories(memories)
         return RAW_SYSTEM_PROMPT
             .replace("{{PERSONA}}", persona)
+            .replace("{{VIBE_BLOCK}}", vibeBlock)
             .replace("{{DATE_TIME}}", dateTime)
             .replace("{{USER_NAME}}", safeUserName)
             .replace("{{LANGUAGE}}", safeLang)
+            .replace("{{ACCENT_LINE}}", accentLine)
             .replace("{{MEMORY_BLOCK}}", memoryBlock)
     }
 

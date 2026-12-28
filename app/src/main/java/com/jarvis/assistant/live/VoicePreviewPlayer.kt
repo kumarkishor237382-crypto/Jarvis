@@ -46,8 +46,13 @@ class VoicePreviewPlayer(
         }
 
         mainHandler.post { onState(voiceName) }
-        val router = AudioSessionRouter(context).also { it.acquire() }
-        val player = PcmPlayer(onLevel = {}, onPlaybackStateChanged = {}).also { it.start() }
+        val hdAudio = prefs.isHdAudioEnabled()
+        val router = AudioSessionRouter(context).also { it.acquire(hdAudio = hdAudio) }
+        val player = PcmPlayer(
+            hdAudio = hdAudio,
+            onLevel = {},
+            onPlaybackStateChanged = {}
+        ).also { it.start() }
         val client = GeminiLiveClient()
 
         currentRouter = router
@@ -64,8 +69,10 @@ class VoicePreviewPlayer(
             apiKey = apiKey,
             model = prefs.getModel(),
             voiceName = voiceName,
-            systemInstruction = "You are Jarvis. Speak concisely and naturally.",
+            systemInstruction = "You are Jarvis. Speak warmly and naturally like a real human.",
             includeTools = false,
+            languageCode = prefs.getVoiceAccent().languageCode,
+            affectiveDialog = prefs.isAffectiveDialogEnabled(),
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
                     client.sendClientUserText("Say only: Hi, this is my new voice.")
@@ -80,6 +87,7 @@ class VoicePreviewPlayer(
                 }
 
                 override fun onTurnComplete() {
+                    player.markTurnComplete()
                     scope.launch {
                         player.awaitDrain(6_000L)
                         stop()

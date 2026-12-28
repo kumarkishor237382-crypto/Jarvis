@@ -64,6 +64,18 @@ class JarvisPreferences(context: Context) {
     private val _languageFlow = MutableStateFlow(getLanguage())
     val languageFlow: StateFlow<String> = _languageFlow.asStateFlow()
 
+    private val _hdAudioEnabledFlow = MutableStateFlow(isHdAudioEnabled())
+    val hdAudioEnabledFlow: StateFlow<Boolean> = _hdAudioEnabledFlow.asStateFlow()
+
+    private val _affectiveDialogEnabledFlow = MutableStateFlow(isAffectiveDialogEnabled())
+    val affectiveDialogEnabledFlow: StateFlow<Boolean> = _affectiveDialogEnabledFlow.asStateFlow()
+
+    private val _voiceAccentFlow = MutableStateFlow(getVoiceAccent())
+    val voiceAccentFlow: StateFlow<VoiceAccent> = _voiceAccentFlow.asStateFlow()
+
+    private val _personalityVibeFlow = MutableStateFlow(getPersonalityVibe())
+    val personalityVibeFlow: StateFlow<PersonalityVibe> = _personalityVibeFlow.asStateFlow()
+
     fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
 
     fun setApiKey(rawKey: String) {
@@ -166,6 +178,40 @@ class JarvisPreferences(context: Context) {
         _languageFlow.value = cleaned
     }
 
+    fun isHdAudioEnabled(): Boolean = prefs.getBoolean(KEY_HD_AUDIO, true)
+
+    fun setHdAudioEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HD_AUDIO, enabled).apply()
+        _hdAudioEnabledFlow.value = enabled
+    }
+
+    fun isAffectiveDialogEnabled(): Boolean = prefs.getBoolean(KEY_AFFECTIVE_DIALOG, true)
+
+    fun setAffectiveDialogEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AFFECTIVE_DIALOG, enabled).apply()
+        _affectiveDialogEnabledFlow.value = enabled
+    }
+
+    fun getVoiceAccent(): VoiceAccent {
+        val saved = prefs.getString(KEY_VOICE_ACCENT, VoiceAccent.AUTO.name)
+        return VoiceAccent.entries.firstOrNull { it.name == saved } ?: VoiceAccent.AUTO
+    }
+
+    fun setVoiceAccent(accent: VoiceAccent) {
+        prefs.edit().putString(KEY_VOICE_ACCENT, accent.name).apply()
+        _voiceAccentFlow.value = accent
+    }
+
+    fun getPersonalityVibe(): PersonalityVibe {
+        val saved = prefs.getString(KEY_PERSONALITY_VIBE, PersonalityVibe.NATURAL_BRO.name)
+        return PersonalityVibe.entries.firstOrNull { it.name == saved } ?: PersonalityVibe.NATURAL_BRO
+    }
+
+    fun setPersonalityVibe(vibe: PersonalityVibe) {
+        prefs.edit().putString(KEY_PERSONALITY_VIBE, vibe.name).apply()
+        _personalityVibeFlow.value = vibe
+    }
+
     fun hasShownBatteryPrompt(): Boolean = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
 
     fun markBatteryPromptShown() {
@@ -199,6 +245,10 @@ class JarvisPreferences(context: Context) {
         private const val KEY_HUD_THEME = "hud_color_scheme"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_LANGUAGE = "language"
+        private const val KEY_HD_AUDIO = "hd_audio_enabled"
+        private const val KEY_AFFECTIVE_DIALOG = "affective_dialog_enabled"
+        private const val KEY_VOICE_ACCENT = "voice_accent"
+        private const val KEY_PERSONALITY_VIBE = "personality_vibe"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
     }
 }

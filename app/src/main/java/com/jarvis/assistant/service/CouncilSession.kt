@@ -168,8 +168,10 @@ class CouncilSession(
         if (cancelled.get()) return
 
         // 3. Acquire shared audio focus + PcmPlayer driving live orb RMS pulses
-        val router = AudioSessionRouter(appContext).also { it.acquire() }
+        val hdAudio = prefs.isHdAudioEnabled()
+        val router = AudioSessionRouter(appContext).also { it.acquire(hdAudio = hdAudio) }
         val player = PcmPlayer(
+            hdAudio = hdAudio,
             onLevel = { level ->
                 if (!cancelled.get()) {
                     emit(currentState.copy(audioLevel = level))

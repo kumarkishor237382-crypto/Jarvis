@@ -60,6 +60,7 @@ class LiveVoiceSession(
     private val audioRouter = AudioSessionRouter(context)
     private val micRecorder = MicRecorder()
     private val pcmPlayer = PcmPlayer(
+        hdAudio = prefs.isHdAudioEnabled(),
         onLevel = { level ->
             if (currentState == OrbState.SPEAKING) {
                 onAudioLevel(level)
@@ -127,7 +128,7 @@ class LiveVoiceSession(
         // Connect WebSocket immediately in parallel with audio setup and connect chime.
         connectSocket(apiKey)
 
-        audioRouter.acquire()
+        audioRouter.acquire(hdAudio = prefs.isHdAudioEnabled())
         pcmPlayer.start()
 
         if (inputMode == InputMode.VOICE) {
@@ -309,11 +310,15 @@ class LiveVoiceSession(
 
         val selectedVoice = prefs.getVoice()
         val selectedModel = prefs.getModel()
+        val selectedAccent = prefs.getVoiceAccent()
+        val selectedVibe = prefs.getPersonalityVibe()
         val prompt = PromptBuilder.build(
             userName = prefs.getUserName(),
             language = prefs.getLanguage(),
             voiceName = selectedVoice,
-            memories = memoryRepository.getCachedTopMemories()
+            memories = memoryRepository.getCachedTopMemories(),
+            vibe = selectedVibe,
+            accent = selectedAccent
         )
 
         newClient.connect(
@@ -323,6 +328,8 @@ class LiveVoiceSession(
             systemInstruction = prompt,
             includeTools = true,
             enableWebSearch = prefs.isWebSearchEnabled(),
+            languageCode = selectedAccent.languageCode,
+            affectiveDialog = prefs.isAffectiveDialogEnabled(),
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
                     if (!active.get() || client !== newClient) return
@@ -362,6 +369,7 @@ class LiveVoiceSession(
                 override fun onTurnComplete() {
                     if (!active.get() || client !== newClient) return
                     markActivity()
+                    pcmPlayer.markTurnComplete()
                     onTurnFinished()
                     if (!toolRunning.get() &&
                         SystemClock.elapsedRealtime() - toolDispatcher.lastCancelledElapsedMs() > 400L

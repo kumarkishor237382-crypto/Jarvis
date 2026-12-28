@@ -42,6 +42,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
+import com.jarvis.assistant.data.PersonalityVibe
+import com.jarvis.assistant.data.VoiceAccent
 import com.jarvis.assistant.data.memory.MemoryEntity
 import com.jarvis.assistant.service.JarvisAccessibilityService
 import com.jarvis.assistant.service.JarvisNotificationListener
@@ -56,6 +58,10 @@ fun SettingsScreen(
     maskedApiKey: String,
     selectedModel: String,
     selectedVoice: String,
+    voiceAccent: VoiceAccent,
+    personalityVibe: PersonalityVibe,
+    hdAudioEnabled: Boolean,
+    affectiveDialogEnabled: Boolean,
     hudScheme: HudColorScheme,
     userName: String,
     language: String,
@@ -68,6 +74,10 @@ fun SettingsScreen(
     onOpenApiKey: () -> Unit,
     onCycleModel: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onCycleAccent: () -> Unit,
+    onCyclePersonalityVibe: () -> Unit,
+    onToggleHdAudio: (Boolean) -> Unit,
+    onToggleAffectiveDialog: (Boolean) -> Unit,
     onToggleHudTheme: () -> Unit,
     onSaveUserName: (String) -> Unit,
     onCycleLanguage: () -> Unit,
@@ -155,6 +165,72 @@ fun SettingsScreen(
                     valueColor = palette.accentCyan,
                     onClick = onOpenVoicePicker
                 )
+                HairlineDivider()
+
+                // Row 3b - accent / locale
+                SettingsActionRow(
+                    label = "Accent / Locale",
+                    value = voiceAccent.label,
+                    valueColor = palette.accentCyan,
+                    onClick = onCycleAccent
+                )
+                HairlineDivider()
+
+                // Row 3c - personality vibe
+                SettingsActionRow(
+                    label = "Personality Vibe",
+                    value = personalityVibe.label,
+                    valueColor = palette.accentCyan,
+                    onClick = onCyclePersonalityVibe
+                )
+                HairlineDivider()
+
+                // Row 3d - HD media audio
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onToggleHdAudio(!hdAudioEnabled) }
+                        .padding(vertical = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "HD Media Audio",
+                        style = JarvisTypography.bodyLight,
+                        color = palette.primary
+                    )
+                    MonochromeSwitch(
+                        checked = hdAudioEnabled,
+                        onCheckedChange = onToggleHdAudio
+                    )
+                }
+                HairlineDivider()
+
+                // Row 3e - affective dialog
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onToggleAffectiveDialog(!affectiveDialogEnabled) }
+                        .padding(vertical = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Affective Dialog",
+                        style = JarvisTypography.bodyLight,
+                        color = palette.primary
+                    )
+                    MonochromeSwitch(
+                        checked = affectiveDialogEnabled,
+                        onCheckedChange = onToggleAffectiveDialog
+                    )
+                }
                 HairlineDivider()
 
                 // Row 4 - HUD Color (Stark Cyan vs Jarvis Gold)

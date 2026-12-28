@@ -8,7 +8,8 @@ import android.media.AudioManager
 import android.os.Build
 
 /**
- * Configures communication audio mode, transient audio focus, and speakerphone routing for AEC.
+ * Configures audio focus and routing. Uses full-bandwidth media routing in HD mode
+ * (leaving AEC/NS active on the mic AudioRecord) and communication mode when HD Audio is off.
  */
 class AudioSessionRouter(context: Context) {
 
@@ -17,15 +18,21 @@ class AudioSessionRouter(context: Context) {
 
     private var focusRequest: AudioFocusRequest? = null
     private var previousMode: Int = AudioManager.MODE_NORMAL
+    private var usedCommMode: Boolean = false
     private var acquired = false
 
-    fun acquire() {
+    fun acquire(hdAudio: Boolean = true) {
         if (acquired) return
         acquired = true
         previousMode = audioManager.mode
 
+        val usage = if (hdAudio) {
+            AudioAttributes.USAGE_MEDIA
+        } else {
+            AudioAttributes.USAGE_VOICE_COMMUNICATION
+        }
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(usage)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -36,8 +43,15 @@ class AudioSessionRouter(context: Context) {
         focusRequest = request
         audioManager.requestAudioFocus(request)
 
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        routeSpeakerIfNoHeadset()
+        if (hdAudio) {
+            // Keep MODE_NORMAL so 24 kHz USAGE_MEDIA plays full-range instead of narrowband call EQ.
+            usedCommMode = false
+            audioManager.mode = AudioManager.MODE_NORMAL
+        } else {
+            usedCommMode = true
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            routeSpeakerIfNoHeadset()
+        }
     }
 
     fun routeSpeakerIfNoHeadset() {
@@ -63,11 +77,14 @@ class AudioSessionRouter(context: Context) {
         if (!acquired) return
         acquired = false
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            runCatching { audioManager.clearCommunicationDevice() }
-        } else {
-            @Suppress("DEPRECATION")
-            runCatching { audioManager.isSpeakerphoneOn = false }
+        if (usedCommMode) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching { audioManager.clearCommunicationDevice() }
+            } else {
+                @Suppress("DEPRECATION")
+                runCatching { audioManager.isSpeakerphoneOn = false }
+            }
+            usedCommMode = false
         }
 
         runCatching { audioManager.mode = previousMode }
