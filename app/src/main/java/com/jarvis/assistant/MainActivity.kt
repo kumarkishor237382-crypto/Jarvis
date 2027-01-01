@@ -315,13 +315,15 @@ class MainActivity : ComponentActivity() {
                             state = activeUpdate,
                             onAction = {
                                 when (activeUpdate) {
-                                    is UpdateState.Available -> updateScope.launch {
-                                        AppUpdater.downloadAndInstall(applicationContext, activeUpdate.apkUrl)
+                                    is UpdateState.Available -> {
+                                        updateScope.launch {
+                                            AppUpdater.downloadAndInstall(applicationContext, activeUpdate.apkUrl)
+                                        }
                                     }
                                     is UpdateState.ReadyToInstall -> {
                                         AppUpdater.launchInstaller(applicationContext, activeUpdate.apkFile)
                                     }
-                                    is UpdateState.Downloading -> Unit
+                                    else -> Unit
                                 }
                             },
                             onDismiss = { AppUpdater.dismiss() },

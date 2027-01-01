@@ -225,7 +225,7 @@ fun ApiKeyEntryView(
             )
         }
 
-        Spacer(modifier = Modifier.weight(1f, fill = true))
+        Spacer(modifier = Modifier.height(24.dp))
 
         HairlineDivider()
         Row(
