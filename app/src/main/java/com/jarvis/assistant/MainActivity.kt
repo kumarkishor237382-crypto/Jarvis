@@ -34,19 +34,24 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.data.AppUpdater
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.PersonalityVibe
+import com.jarvis.assistant.data.UpdateState
 import com.jarvis.assistant.data.VoiceAccent
 import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.service.JarvisTileService
@@ -92,7 +97,14 @@ class MainActivity : ComponentActivity() {
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
             val hasApiKey by controller.prefs.hasApiKeyFlow.collectAsState()
+            val apiKeys by controller.prefs.apiKeysFlow.collectAsState()
+            val activeKeyIndex by controller.prefs.activeKeyIndexFlow.collectAsState()
             val maskedKey by controller.prefs.maskedApiKeyFlow.collectAsState()
+            val updateState by AppUpdater.stateFlow.collectAsState()
+            val updateScope = rememberCoroutineScope()
+            LaunchedEffect(Unit) {
+                AppUpdater.checkForUpdate(silent = true)
+            }
             val selectedModel by controller.prefs.modelFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
             val voiceAccent by controller.prefs.voiceAccentFlow.collectAsState()
@@ -259,10 +271,21 @@ class MainActivity : ComponentActivity() {
 
                             Route.API_KEY -> ApiKeyEntryView(
                                 initialKey = controller.prefs.getApiKey().orEmpty(),
+                                apiKeys = apiKeys,
+                                activeKeyIndex = activeKeyIndex,
                                 selectedModel = selectedModel,
                                 onSave = { key ->
                                     controller.prefs.setApiKey(key)
                                     route = Route.SETTINGS
+                                },
+                                onAddBackupKey = { key ->
+                                    controller.prefs.addApiKey(key)
+                                },
+                                onSelectKeyIndex = { idx ->
+                                    controller.prefs.setActiveKeyIndex(idx)
+                                },
+                                onRemoveKeyIndex = { idx ->
+                                    controller.prefs.removeApiKey(idx)
                                 },
                                 onClear = {
                                     controller.prefs.clearApiKey()
@@ -281,6 +304,31 @@ class MainActivity : ComponentActivity() {
                                 onBack = { route = Route.SETTINGS }
                             )
                         }
+                    }
+
+                    val activeUpdate = updateState
+                    if (activeUpdate is UpdateState.Available ||
+                        activeUpdate is UpdateState.Downloading ||
+                        activeUpdate is UpdateState.ReadyToInstall
+                    ) {
+                        UpdateBanner(
+                            state = activeUpdate,
+                            onAction = {
+                                when (activeUpdate) {
+                                    is UpdateState.Available -> updateScope.launch {
+                                        AppUpdater.downloadAndInstall(applicationContext, activeUpdate.apkUrl)
+                                    }
+                                    is UpdateState.ReadyToInstall -> {
+                                        AppUpdater.launchInstaller(applicationContext, activeUpdate.apkFile)
+                                    }
+                                    is UpdateState.Downloading -> Unit
+                                }
+                            },
+                            onDismiss = { AppUpdater.dismiss() },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 56.dp, start = 16.dp, end = 16.dp)
+                        )
                     }
 
                     if (showBatteryPrompt) {
@@ -431,6 +479,71 @@ private fun BatteryExemptionOverlay(
                             onClick = onAllow
                         )
                         .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateBanner(
+    state: UpdateState,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+    val label = when (state) {
+        is UpdateState.Available -> "UPDATE v${state.versionName} READY"
+        is UpdateState.Downloading -> "DOWNLOADING ${state.percent}%"
+        is UpdateState.ReadyToInstall -> "TAP TO INSTALL UPDATE"
+        else -> return
+    }
+    val actionLabel = when (state) {
+        is UpdateState.Available -> "update"
+        is UpdateState.Downloading -> "..."
+        is UpdateState.ReadyToInstall -> "install"
+        else -> ""
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(palette.surface)
+            .border(onePx, palette.accentCyan)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = JarvisTypography.hudTelemetry,
+            color = palette.primary
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (state !is UpdateState.Downloading) {
+                Text(
+                    text = actionLabel,
+                    style = JarvisTypography.statusMono,
+                    color = palette.accentCyan,
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onAction
+                    )
+                )
+                Text(
+                    text = "×",
+                    style = JarvisTypography.titleLight,
+                    color = palette.secondary,
+                    modifier = Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
                 )
             }
         }

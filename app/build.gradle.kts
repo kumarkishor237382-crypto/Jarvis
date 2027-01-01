@@ -13,8 +13,8 @@ android {
         applicationId = "com.jarvis.assistant"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = (project.findProperty("buildVersionCode") as? String)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("buildVersionName") as? String)?.takeIf { it.isNotBlank() } ?: "1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -38,6 +38,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     androidResources {

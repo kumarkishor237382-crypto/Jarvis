@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,7 +33,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: ./gradlew assembleDebug --no-daemon --stacktrace -PbuildVersionCode=${{ github.run_number }} -PbuildVersionName=1.0.${{ github.run_number }}
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v6
@@ -38,3 +41,21 @@ jobs:
           name: Jarvis-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish latest GitHub Release for in-app auto-update
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Jarvis-debug.apk
+          printf '{"versionCode":%s,"versionName":"1.0.%s","apkUrl":"https://github.com/%s/releases/download/latest/Jarvis-debug.apk"}\n' \
+            "${{ github.run_number }}" "${{ github.run_number }}" "${{ github.repository }}" > version.json
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest Jarvis-debug.apk version.json --clobber
+            gh release edit latest --title "Jarvis v1.0.${{ github.run_number }}" --notes "Auto-published build #${{ github.run_number }} (${GITHUB_SHA::7})"
+          else
+            gh release create latest Jarvis-debug.apk version.json \
+              --title "Jarvis v1.0.${{ github.run_number }}" \
+              --notes "Auto-published build #${{ github.run_number }} (${GITHUB_SHA::7})" \
+              --latest
+          fi

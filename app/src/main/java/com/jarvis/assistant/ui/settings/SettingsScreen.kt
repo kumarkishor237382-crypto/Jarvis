@@ -30,7 +30,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,8 +45,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jarvis.assistant.data.AppUpdater
 import com.jarvis.assistant.data.AssistantPersona
 import com.jarvis.assistant.data.DiagnosticEntry
+import com.jarvis.assistant.data.UpdateState
 import com.jarvis.assistant.data.DiagnosticLog
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
@@ -115,6 +119,8 @@ fun SettingsScreen(
     var showMemoryBank by remember { mutableStateOf(false) }
     var showDiagnosticLog by remember { mutableStateOf(false) }
     val diagnosticLogs by DiagnosticLog.entriesFlow.collectAsState()
+    val updateState by AppUpdater.stateFlow.collectAsState()
+    val updateScope = rememberCoroutineScope()
     val hasDiagnosticError = diagnosticLogs.any {
         it.tag == "WS_ERR" || it.tag == "WS_CLOSE" || it.tag == "WS_FAIL" || it.tag == "APP"
     }
@@ -445,6 +451,41 @@ fun SettingsScreen(
                     value = if (diagnosticLogs.isEmpty()) "empty" else "${diagnosticLogs.size} events",
                     valueColor = if (hasDiagnosticError) palette.accentAlert else palette.secondary,
                     onClick = { showDiagnosticLog = true }
+                )
+                HairlineDivider()
+
+                // Row 15 - in-app auto-updater (GitHub Releases)
+                val updateLabel = when (val st = updateState) {
+                    is UpdateState.Idle -> "v${AppUpdater.currentVersionName} (check)"
+                    is UpdateState.Checking -> "checking..."
+                    is UpdateState.UpToDate -> "v${AppUpdater.currentVersionName} (latest)"
+                    is UpdateState.Available -> "update v${st.versionName}"
+                    is UpdateState.Downloading -> "downloading ${st.percent}%"
+                    is UpdateState.ReadyToInstall -> "tap to install"
+                    is UpdateState.Error -> "error: ${st.message.take(26)}"
+                }
+                val updateColor = when (updateState) {
+                    is UpdateState.Available, is UpdateState.ReadyToInstall -> palette.accentCyan
+                    is UpdateState.Downloading -> palette.accentGold
+                    is UpdateState.Error -> palette.accentAlert
+                    else -> palette.secondary
+                }
+                SettingsActionRow(
+                    label = "App Updates",
+                    value = updateLabel,
+                    valueColor = updateColor,
+                    onClick = {
+                        when (val st = updateState) {
+                            is UpdateState.Available -> updateScope.launch {
+                                AppUpdater.downloadAndInstall(context, st.apkUrl)
+                            }
+                            is UpdateState.ReadyToInstall -> AppUpdater.launchInstaller(context, st.apkFile)
+                            is UpdateState.Checking, is UpdateState.Downloading -> Unit
+                            else -> updateScope.launch {
+                                AppUpdater.checkForUpdate(silent = false)
+                            }
+                        }
+                    }
                 )
                 HairlineDivider()
             }

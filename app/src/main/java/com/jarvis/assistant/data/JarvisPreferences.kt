@@ -31,6 +31,12 @@ class JarvisPreferences(context: Context) {
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
 
+    private val _apiKeysFlow = MutableStateFlow(getApiKeys())
+    val apiKeysFlow: StateFlow<List<String>> = _apiKeysFlow.asStateFlow()
+
+    private val _activeKeyIndexFlow = MutableStateFlow(getActiveKeyIndex())
+    val activeKeyIndexFlow: StateFlow<Int> = _activeKeyIndexFlow.asStateFlow()
+
     private val _maskedApiKeyFlow = MutableStateFlow(computeMaskedKey())
     val maskedApiKeyFlow: StateFlow<String> = _maskedApiKeyFlow.asStateFlow()
 
@@ -79,20 +85,114 @@ class JarvisPreferences(context: Context) {
     private val _activePersonaFlow = MutableStateFlow(getActivePersona())
     val activePersonaFlow: StateFlow<AssistantPersona> = _activePersonaFlow.asStateFlow()
 
-    fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
+    fun getApiKeys(): List<String> {
+        val rawPool = securePrefs.getString(KEY_API_KEYS, null).orEmpty()
+        val pooled = rawPool
+            .split('\n')
+            .map { it.filterNot { ch -> ch.isWhitespace() } }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (pooled.isNotEmpty()) return pooled
+        val legacy = securePrefs.getString(KEY_API_KEY, null)
+            ?.filterNot { it.isWhitespace() }
+            ?.ifBlank { null }
+        return if (legacy != null) listOf(legacy) else emptyList()
+    }
+
+    fun getActiveKeyIndex(): Int {
+        val keys = getApiKeys()
+        if (keys.isEmpty()) return 0
+        return prefs.getInt(KEY_ACTIVE_KEY_INDEX, 0).coerceIn(0, keys.lastIndex)
+    }
+
+    fun getApiKey(): String? {
+        val keys = getApiKeys()
+        if (keys.isEmpty()) return null
+        val idx = prefs.getInt(KEY_ACTIVE_KEY_INDEX, 0).coerceIn(0, keys.lastIndex)
+        return keys[idx]
+    }
 
     fun setApiKey(rawKey: String) {
-        val cleaned = rawKey.trim()
+        val cleaned = rawKey.filterNot { it.isWhitespace() }
         if (cleaned.isEmpty()) {
             clearApiKey()
             return
         }
-        securePrefs.edit().putString(KEY_API_KEY, cleaned).apply()
-        refreshKeyFlows()
+        val keys = getApiKeys().toMutableList()
+        val existingIdx = keys.indexOf(cleaned)
+        val newIdx = if (existingIdx >= 0) {
+            existingIdx
+        } else {
+            keys.add(cleaned)
+            keys.lastIndex
+        }
+        saveApiKeys(keys, newIdx)
+    }
+
+    fun addApiKey(rawKey: String): Boolean {
+        val cleaned = rawKey.filterNot { it.isWhitespace() }
+        if (cleaned.isEmpty()) return false
+        val keys = getApiKeys().toMutableList()
+        val existingIdx = keys.indexOf(cleaned)
+        if (existingIdx >= 0) {
+            saveApiKeys(keys, existingIdx)
+            return true
+        }
+        keys.add(cleaned)
+        saveApiKeys(keys, keys.lastIndex)
+        return true
+    }
+
+    fun setActiveKeyIndex(index: Int) {
+        val keys = getApiKeys()
+        if (keys.isEmpty()) return
+        val clamped = index.coerceIn(0, keys.lastIndex)
+        saveApiKeys(keys, clamped)
+    }
+
+    fun removeApiKey(index: Int) {
+        val keys = getApiKeys().toMutableList()
+        if (index !in keys.indices) return
+        keys.removeAt(index)
+        val nextIdx = if (keys.isEmpty()) {
+            0
+        } else {
+            val current = prefs.getInt(KEY_ACTIVE_KEY_INDEX, 0)
+            when {
+                current > index -> current - 1
+                current >= keys.size -> keys.lastIndex
+                else -> current
+            }
+        }
+        saveApiKeys(keys, nextIdx)
+    }
+
+    fun rotateToNextApiKey(): String? {
+        val keys = getApiKeys()
+        if (keys.size <= 1) return null
+        val current = prefs.getInt(KEY_ACTIVE_KEY_INDEX, 0).coerceIn(0, keys.lastIndex)
+        val nextIdx = (current + 1) % keys.size
+        saveApiKeys(keys, nextIdx)
+        return keys[nextIdx]
     }
 
     fun clearApiKey() {
-        securePrefs.edit().remove(KEY_API_KEY).apply()
+        securePrefs.edit().remove(KEY_API_KEY).remove(KEY_API_KEYS).apply()
+        prefs.edit().putInt(KEY_ACTIVE_KEY_INDEX, 0).apply()
+        refreshKeyFlows()
+    }
+
+    private fun saveApiKeys(keys: List<String>, activeIndex: Int) {
+        val safeIdx = if (keys.isEmpty()) 0 else activeIndex.coerceIn(0, keys.lastIndex)
+        val secEdit = securePrefs.edit()
+        if (keys.isEmpty()) {
+            secEdit.remove(KEY_API_KEY).remove(KEY_API_KEYS)
+        } else {
+            secEdit.putString(KEY_API_KEYS, keys.joinToString("\n"))
+            secEdit.putString(KEY_API_KEY, keys[safeIdx])
+        }
+        secEdit.apply()
+        prefs.edit().putInt(KEY_ACTIVE_KEY_INDEX, safeIdx).apply()
         refreshKeyFlows()
     }
 
@@ -277,23 +377,27 @@ class JarvisPreferences(context: Context) {
     }
 
     private fun refreshKeyFlows() {
+        _apiKeysFlow.value = getApiKeys()
+        _activeKeyIndexFlow.value = getActiveKeyIndex()
         _maskedApiKeyFlow.value = computeMaskedKey()
         _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
     }
 
     private fun computeMaskedKey(): String {
-        val key = getApiKey() ?: return "not set"
-        return if (key.length <= 4) {
-            "........"
-        } else {
-            "........" + key.takeLast(4)
-        }
+        val keys = getApiKeys()
+        if (keys.isEmpty()) return "not set"
+        val idx = getActiveKeyIndex()
+        val key = keys[idx]
+        val masked = if (key.length <= 4) "........" else "........" + key.takeLast(4)
+        return if (keys.size > 1) "$masked (${idx + 1}/${keys.size})" else masked
     }
 
     companion object {
         private const val SECURE_PREFS_NAME = "jarvis_secure_prefs"
         private const val SETTINGS_PREFS_NAME = "jarvis_settings"
         private const val KEY_API_KEY = "gemini_api_key"
+        private const val KEY_API_KEYS = "gemini_api_keys_pool"
+        private const val KEY_ACTIVE_KEY_INDEX = "active_api_key_index"
         private const val KEY_VOICE = "selected_voice"
         private const val KEY_MODEL = "selected_live_model"
         private const val KEY_WAKE_WORD = "wake_word_enabled"

@@ -99,6 +99,8 @@ class LiveVoiceSession(
     @Volatile
     private var reconnectCount = 0
     @Volatile
+    private var quotaRotatedCount = 0
+    @Volatile
     private var setupCompleted = false
     @Volatile
     private var loudFramesDuringTool = 0
@@ -337,6 +339,7 @@ class LiveVoiceSession(
                     if (!active.get() || client !== newClient) return
                     flushPreSetupBuffer(newClient)
                     reconnectCount = 0
+                    quotaRotatedCount = 0
                     markActivity()
                     if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
                         updateState(OrbState.LISTENING)
@@ -426,8 +429,17 @@ class LiveVoiceSession(
 
                 override fun onClosed(code: Int, reason: String) {
                     if (!active.get() || client !== newClient) return
+                    if (isQuotaExceeded(code, reason) && tryRotateApiKeyAndReconnect(reason)) {
+                        return
+                    }
                     if (code != 1000 && code != 1001) {
-                        val note = if (reason.isNotBlank()) "ws $code ${reason.take(90)}" else "ws $code"
+                        val note = if (isQuotaExceeded(code, reason)) {
+                            "quota exceeded — add backup key in settings"
+                        } else if (reason.isNotBlank()) {
+                            "ws $code ${reason.take(90)}"
+                        } else {
+                            "ws $code"
+                        }
                         onError(note.lowercase())
                     }
                     stopInternal(notify = true)
@@ -435,6 +447,9 @@ class LiveVoiceSession(
 
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
                     if (!active.get() || client !== newClient) return
+                    if (isQuotaExceeded(0, errorSummary) && tryRotateApiKeyAndReconnect(errorSummary)) {
+                        return
+                    }
                     if (isTransient && reconnectCount < MAX_RECONNECTS) {
                         reconnectCount++
                         scope.launch {
@@ -449,6 +464,39 @@ class LiveVoiceSession(
                 }
             }
         )
+    }
+
+    private fun isQuotaExceeded(code: Int, detail: String): Boolean {
+        val lower = detail.lowercase()
+        return (code == 1011 && (lower.contains("quota") || lower.contains("exceeded") || lower.contains("billing"))) ||
+            lower.contains("http 429") ||
+            lower.contains("exceeded your current quota")
+    }
+
+    private fun tryRotateApiKeyAndReconnect(reason: String): Boolean {
+        val totalKeys = prefs.getApiKeys().size
+        if (totalKeys <= 1 || quotaRotatedCount >= totalKeys - 1) return false
+        val nextKey = prefs.rotateToNextApiKey() ?: return false
+        quotaRotatedCount++
+        val activeNum = prefs.getActiveKeyIndex() + 1
+        com.jarvis.assistant.data.DiagnosticLog.log(
+            "KEY_ROTATE",
+            "quota hit ($reason) -> auto-switched to key $activeNum/$totalKeys"
+        )
+        onError("quota hit — switching to backup key $activeNum/$totalKeys")
+        scope.launch {
+            delay(350L)
+            if (active.get()) {
+                val old = client
+                client = null
+                synchronized(audioLock) {
+                    setupCompleted = false
+                }
+                old?.close(1000, "key_rotate")
+                connectSocket(nextKey)
+            }
+        }
+        return true
     }
 
     private fun handleToolCalls(

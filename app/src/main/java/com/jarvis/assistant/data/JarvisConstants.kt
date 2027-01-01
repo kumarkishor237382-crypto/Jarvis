@@ -61,6 +61,11 @@ object JarvisConstants {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
     const val GEMINI_REST_BASE =
         "https://generativelanguage.googleapis.com/v1beta/models"
+    const val GITHUB_REPO = "kumarkishor237382-crypto/Jarvis"
+    const val UPDATE_VERSION_JSON_URL =
+        "https://github.com/$GITHUB_REPO/releases/latest/download/version.json"
+    const val UPDATE_APK_FALLBACK_URL =
+        "https://github.com/$GITHUB_REPO/releases/download/latest/Jarvis-debug.apk"
     const val TASK_VISION_MODEL = "gemini-3.5-flash-lite"
     val REST_MODEL_FALLBACKS: List<String> = listOf(
         "gemini-3.5-flash-lite",

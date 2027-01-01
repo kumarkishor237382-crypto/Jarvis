@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -41,8 +43,13 @@ import kotlinx.coroutines.launch
 @Composable
 fun ApiKeyEntryView(
     initialKey: String,
+    apiKeys: List<String> = if (initialKey.isNotBlank()) listOf(initialKey) else emptyList(),
+    activeKeyIndex: Int = 0,
     selectedModel: String,
     onSave: (String) -> Unit,
+    onAddBackupKey: (String) -> Unit = { onSave(it) },
+    onSelectKeyIndex: (Int) -> Unit = {},
+    onRemoveKeyIndex: (Int) -> Unit = {},
     onClear: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -51,7 +58,7 @@ fun ApiKeyEntryView(
     val scope = rememberCoroutineScope()
     val onePx = with(LocalDensity.current) { 1.toDp() }
 
-    var draft by remember { mutableStateOf(initialKey) }
+    var draft by remember { mutableStateOf("") }
     var testOk by remember { mutableStateOf<Boolean?>(null) }
     var testStatus by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
@@ -62,18 +69,71 @@ fun ApiKeyEntryView(
             .background(palette.background)
             .safeDrawingPadding()
             .padding(horizontal = 24.dp, vertical = 12.dp)
+            .verticalScroll(rememberScrollState())
     ) {
-        SettingsTopBar(title = "api key", backLabel = "cancel", onBack = onCancel)
+        SettingsTopBar(title = "api keys", backLabel = "done", onBack = onCancel)
 
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "stored locally with hardware-backed encryption.",
+            text = "add multiple free gemini keys — auto-switches when quota (ws 1011) hits.",
             style = JarvisTypography.bodyLight,
             color = palette.secondary
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (apiKeys.isNotEmpty()) {
+            Text(
+                text = "saved keys [${apiKeys.size}]",
+                style = JarvisTypography.hudTelemetry,
+                color = palette.accentCyan
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            apiKeys.forEachIndexed { idx, key ->
+                val isActive = idx == activeKeyIndex
+                val masked = if (key.length <= 4) "••••" else "••••••${key.takeLast(4)}"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(onePx, if (isActive) palette.accentCyan else palette.divider)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "key ${idx + 1}  $masked",
+                        style = JarvisTypography.statusMono,
+                        color = if (isActive) palette.primary else palette.secondary
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isActive) "active" else "use",
+                            style = JarvisTypography.hudTelemetry,
+                            color = if (isActive) palette.accentCyan else palette.secondary,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onSelectKeyIndex(idx) }
+                        )
+                        Text(
+                            text = "×",
+                            style = JarvisTypography.titleLight,
+                            color = palette.accentAlert,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onRemoveKeyIndex(idx) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
 
         Box(
             modifier = Modifier
@@ -83,7 +143,7 @@ fun ApiKeyEntryView(
         ) {
             if (draft.isEmpty()) {
                 Text(
-                    text = "paste gemini api key",
+                    text = if (apiKeys.isEmpty()) "paste gemini api key" else "paste backup api key",
                     style = JarvisTypography.bodyLight,
                     color = palette.secondary
                 )
@@ -107,7 +167,7 @@ fun ApiKeyEntryView(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             MonoTextAction("paste") {
@@ -119,16 +179,22 @@ fun ApiKeyEntryView(
                 }
             }
 
-            MonoTextAction("clear") {
-                draft = ""
-                testOk = null
-                testStatus = null
-                onClear()
+            MonoTextAction("add key", color = palette.accentCyan) {
+                if (draft.isNotBlank()) {
+                    onAddBackupKey(draft)
+                    draft = ""
+                    testOk = true
+                    testStatus = "saved to pool"
+                } else {
+                    testOk = false
+                    testStatus = "paste a key first"
+                }
             }
 
             MonoTextAction(if (testing) "testing..." else "test") {
-                if (testing || draft.isBlank()) {
-                    if (draft.isBlank()) {
+                val target = draft.ifBlank { apiKeys.getOrNull(activeKeyIndex).orEmpty() }
+                if (testing || target.isBlank()) {
+                    if (target.isBlank()) {
                         testOk = false
                         testStatus = "failed: empty api key"
                     }
@@ -138,7 +204,7 @@ fun ApiKeyEntryView(
                 testOk = null
                 testStatus = null
                 scope.launch {
-                    val res = GeminiLiveClient.testConnectionDetailed(draft, selectedModel)
+                    val res = GeminiLiveClient.testConnectionDetailed(target, selectedModel)
                     testOk = res.ok
                     testStatus = if (res.ok) {
                         "ok [${JarvisConstants.modelShortTag(selectedModel)}]"
@@ -159,7 +225,7 @@ fun ApiKeyEntryView(
             )
         }
 
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.weight(1f, fill = true))
 
         HairlineDivider()
         Row(
@@ -168,9 +234,17 @@ fun ApiKeyEntryView(
                 .padding(vertical = 18.dp),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            MonoTextAction("cancel", color = palette.secondary, onClick = onCancel)
-            MonoTextAction("save", color = palette.primary) {
-                onSave(draft)
+            MonoTextAction("clear all", color = palette.accentAlert) {
+                draft = ""
+                testStatus = null
+                onClear()
+            }
+            MonoTextAction("done", color = palette.primary) {
+                if (draft.isNotBlank()) {
+                    onSave(draft)
+                } else {
+                    onCancel()
+                }
             }
         }
     }
