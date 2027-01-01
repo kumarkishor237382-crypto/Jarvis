@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,12 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jarvis.assistant.data.DiagnosticEntry
+import com.jarvis.assistant.data.DiagnosticLog
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.PersonalityVibe
@@ -105,6 +110,11 @@ fun SettingsScreen(
     var editingName by remember { mutableStateOf(false) }
     var draftName by remember(userName) { mutableStateOf(userName) }
     var showMemoryBank by remember { mutableStateOf(false) }
+    var showDiagnosticLog by remember { mutableStateOf(false) }
+    val diagnosticLogs by DiagnosticLog.entriesFlow.collectAsState()
+    val hasDiagnosticError = diagnosticLogs.any {
+        it.tag == "WS_ERR" || it.tag == "WS_CLOSE" || it.tag == "WS_FAIL" || it.tag == "APP"
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -416,6 +426,15 @@ fun SettingsScreen(
                     onClick = { showMemoryBank = true }
                 )
                 HairlineDivider()
+
+                // Row 14 - error / debug log
+                SettingsActionRow(
+                    label = "Error / Debug Log",
+                    value = if (diagnosticLogs.isEmpty()) "empty" else "${diagnosticLogs.size} events",
+                    valueColor = if (hasDiagnosticError) palette.accentAlert else palette.secondary,
+                    onClick = { showDiagnosticLog = true }
+                )
+                HairlineDivider()
             }
         }
 
@@ -437,6 +456,15 @@ fun SettingsScreen(
                 onDelete = onDeleteMemory,
                 onClearAll = onClearAllMemories,
                 onClose = { showMemoryBank = false }
+            )
+        }
+
+        if (showDiagnosticLog) {
+            DiagnosticLogOverlay(
+                entries = diagnosticLogs,
+                selectedModel = selectedModel,
+                onClear = { DiagnosticLog.clear() },
+                onClose = { showDiagnosticLog = false }
             )
         }
     }
@@ -621,6 +649,152 @@ private fun MemoryBankOverlay(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticLogOverlay(
+    entries: List<DiagnosticEntry>,
+    selectedModel: String,
+    onClear: () -> Unit,
+    onClose: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val clipboard = LocalClipboardManager.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+    var copied by remember { mutableStateOf(false) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background.copy(alpha = 0.94f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.background)
+                .border(onePx, palette.accentCyan.copy(alpha = 0.55f))
+                .padding(18.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "error / debug log [${entries.size}]",
+                    style = JarvisTypography.statusMono,
+                    color = palette.accentCyan
+                )
+                Text(
+                    text = "close",
+                    style = JarvisTypography.statusMono,
+                    color = palette.secondary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClose
+                        )
+                        .padding(4.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            HairlineDivider()
+
+            if (entries.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 28.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "no errors or events yet",
+                        style = JarvisTypography.hudTelemetry,
+                        color = palette.secondary
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                ) {
+                    items(entries, key = { it.id }) { item ->
+                        val tagColor = when (item.tag) {
+                            "WS_OK" -> palette.accentCyan
+                            "WS_RETRY" -> palette.accentGold
+                            else -> palette.accentAlert
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "[${item.timestamp}] [${item.tag}]",
+                                style = JarvisTypography.hudTelemetry,
+                                color = tagColor
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = item.message,
+                                style = JarvisTypography.bodyLight,
+                                color = palette.primary
+                            )
+                        }
+                        HairlineDivider()
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "clear",
+                    style = JarvisTypography.statusMono,
+                    color = if (entries.isNotEmpty()) palette.accentAlert else palette.secondary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            onClear()
+                            copied = false
+                        }
+                        .padding(vertical = 6.dp)
+                )
+                Text(
+                    text = if (copied) "copied!" else "copy all",
+                    style = JarvisTypography.statusMono,
+                    color = palette.accentCyan,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            clipboard.setText(
+                                AnnotatedString(DiagnosticLog.formatForCopy(selectedModel))
+                            )
+                            copied = true
+                        }
+                        .padding(vertical = 6.dp)
+                )
             }
         }
     }

@@ -425,7 +425,7 @@ class LiveVoiceSession(
                 override fun onClosed(code: Int, reason: String) {
                     if (!active.get() || client !== newClient) return
                     if (code != 1000 && code != 1001) {
-                        val note = if (reason.isNotBlank()) "ws $code ${reason.take(20)}" else "ws $code"
+                        val note = if (reason.isNotBlank()) "ws $code ${reason.take(90)}" else "ws $code"
                         onError(note.lowercase())
                     }
                     stopInternal(notify = true)

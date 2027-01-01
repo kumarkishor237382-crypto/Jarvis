@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.data.DiagnosticLog
 import com.jarvis.assistant.data.InputMode
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.data.SystemRpgEngine
@@ -592,6 +593,7 @@ class JarvisController private constructor(context: Context) {
     }
 
     private fun showTransientError(message: String) {
+        DiagnosticLog.log("APP", message)
         scope.launch {
             errorClearJob?.cancel()
             _transientError.value = message.lowercase()

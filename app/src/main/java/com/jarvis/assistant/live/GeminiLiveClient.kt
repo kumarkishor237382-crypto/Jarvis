@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jarvis.assistant.data.DiagnosticLog
 import com.jarvis.assistant.data.JarvisConstants
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
@@ -128,32 +129,47 @@ class GeminiLiveClient(
 
             override fun onMessage(ws: WebSocket, text: String) {
                 if (isClosed.get() || (webSocket != null && webSocket !== ws)) return
-                handleJsonMessage(text, setupCompleted, listener)
+                handleJsonMessage(text, normalizedModel, voiceName, setupCompleted, listener)
             }
 
             override fun onMessage(ws: WebSocket, bytes: ByteString) {
                 if (isClosed.get() || (webSocket != null && webSocket !== ws)) return
                 // Gemini Live sends UTF-8 JSON inside binary WebSocket frames.
-                handleJsonMessage(bytes.utf8(), setupCompleted, listener)
+                handleJsonMessage(bytes.utf8(), normalizedModel, voiceName, setupCompleted, listener)
             }
 
             override fun onClosing(ws: WebSocket, code: Int, reason: String) {
                 ws.close(code, reason)
                 if (isClosed.get() || (webSocket != null && webSocket !== ws) || !terminalNotified.compareAndSet(false, true)) return
                 if (maybeRetrySetupFallback(code, reason, setupCompleted.get())) return
-                listener.onClosed(code, reason.ifBlank { lastServerErrorText })
+                val detail = reason.ifBlank { lastServerErrorText }
+                if (code != 1000 && code != 1001) {
+                    DiagnosticLog.log("WS_CLOSE", "[$normalizedModel] code=$code ${detail.take(240)}")
+                }
+                listener.onClosed(code, detail)
             }
 
             override fun onClosed(ws: WebSocket, code: Int, reason: String) {
                 if (isClosed.get() || (webSocket != null && webSocket !== ws) || !terminalNotified.compareAndSet(false, true)) return
                 if (maybeRetrySetupFallback(code, reason, setupCompleted.get())) return
-                listener.onClosed(code, reason.ifBlank { lastServerErrorText })
+                val detail = reason.ifBlank { lastServerErrorText }
+                if (code != 1000 && code != 1001) {
+                    DiagnosticLog.log("WS_CLOSE", "[$normalizedModel] code=$code ${detail.take(240)}")
+                }
+                listener.onClosed(code, detail)
             }
 
             private fun maybeRetrySetupFallback(code: Int, reason: String, wasSetupDone: Boolean): Boolean {
                 if (wasSetupDone || code == 1000 || code == 1001) return false
                 val combined = "$reason $lastServerErrorText".lowercase()
-                if (affectiveDialog && !affectiveRetried && combined.contains("affective")) {
+                if (affectiveDialog && !affectiveRetried && (
+                        combined.contains("affective") ||
+                            combined.contains("emotion") ||
+                            combined.contains("awareness") ||
+                            code == 1007
+                        )
+                ) {
+                    DiagnosticLog.log("WS_RETRY", "[$normalizedModel] code=$code retrying without affectiveDialog ($reason)")
                     lastServerErrorText = ""
                     connectInternal(
                         apiKey = apiKey,
@@ -176,6 +192,7 @@ class GeminiLiveClient(
                 if (allowNonBlockingTools && !nonBlockingRetried &&
                     (combined.contains("behavior") || combined.contains("non_blocking"))
                 ) {
+                    DiagnosticLog.log("WS_RETRY", "[$normalizedModel] code=$code retrying without nonBlockingTools ($reason)")
                     lastServerErrorText = ""
                     connectInternal(
                         apiKey = apiKey,
@@ -203,6 +220,7 @@ class GeminiLiveClient(
                             combined.contains("automaticactivitydetection")
                         )
                 ) {
+                    DiagnosticLog.log("WS_RETRY", "[$normalizedModel] code=$code retrying with basic VAD ($reason)")
                     lastServerErrorText = ""
                     connectInternal(
                         apiKey = apiKey,
@@ -236,6 +254,7 @@ class GeminiLiveClient(
                     else -> "socket failed"
                 }
                 val isTransient = httpCode == null || httpCode >= 500 || httpCode == 429
+                DiagnosticLog.log("WS_FAIL", "[$normalizedModel] $msg")
                 listener.onFailure(msg, isTransient)
             }
         })
@@ -345,6 +364,8 @@ class GeminiLiveClient(
 
     private fun handleJsonMessage(
         raw: String,
+        model: String,
+        voiceName: String,
         setupCompleted: AtomicBoolean,
         listener: Listener
     ) {
@@ -354,10 +375,12 @@ class GeminiLiveClient(
             val errObj = runCatching { root.getAsJsonObject("error") }.getOrNull()
             lastServerErrorText = errObj?.get("message")?.asString?.takeIf { it.isNotBlank() }
                 ?: raw.take(160)
+            DiagnosticLog.log("WS_ERR", "[$model] $lastServerErrorText")
         }
 
         if (root.has("setupComplete")) {
             setupCompleted.set(true)
+            DiagnosticLog.log("WS_OK", "connected [$model] voice=$voiceName")
             listener.onSetupComplete()
         }
 

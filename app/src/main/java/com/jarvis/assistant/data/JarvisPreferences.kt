@@ -185,7 +185,7 @@ class JarvisPreferences(context: Context) {
         _hdAudioEnabledFlow.value = enabled
     }
 
-    fun isAffectiveDialogEnabled(): Boolean = prefs.getBoolean(KEY_AFFECTIVE_DIALOG, true)
+    fun isAffectiveDialogEnabled(): Boolean = prefs.getBoolean(KEY_AFFECTIVE_DIALOG, false)
 
     fun setAffectiveDialogEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AFFECTIVE_DIALOG, enabled).apply()
