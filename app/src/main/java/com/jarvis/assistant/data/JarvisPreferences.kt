@@ -76,6 +76,9 @@ class JarvisPreferences(context: Context) {
     private val _personalityVibeFlow = MutableStateFlow(getPersonalityVibe())
     val personalityVibeFlow: StateFlow<PersonalityVibe> = _personalityVibeFlow.asStateFlow()
 
+    private val _activePersonaFlow = MutableStateFlow(getActivePersona())
+    val activePersonaFlow: StateFlow<AssistantPersona> = _activePersonaFlow.asStateFlow()
+
     fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
 
     fun setApiKey(rawKey: String) {
@@ -104,7 +107,13 @@ class JarvisPreferences(context: Context) {
 
     fun setVoice(voiceName: String) {
         if (voiceName !in JarvisConstants.ALL_VOICES) return
-        prefs.edit().putString(KEY_VOICE, voiceName).apply()
+        val edit = prefs.edit().putString(KEY_VOICE, voiceName)
+        if (getActivePersona() == AssistantPersona.MAYA) {
+            edit.putString(KEY_MAYA_VOICE, voiceName)
+        } else {
+            edit.putString(KEY_JARVIS_VOICE, voiceName)
+        }
+        edit.apply()
         _voiceFlow.value = voiceName
     }
 
@@ -158,7 +167,11 @@ class JarvisPreferences(context: Context) {
     }
 
     fun setHudTheme(scheme: HudColorScheme) {
-        prefs.edit().putString(KEY_HUD_THEME, scheme.name).apply()
+        val edit = prefs.edit().putString(KEY_HUD_THEME, scheme.name)
+        if (getActivePersona() == AssistantPersona.JARVIS && scheme != HudColorScheme.MAYA_ROSE) {
+            edit.putString(KEY_JARVIS_HUD_THEME, scheme.name)
+        }
+        edit.apply()
         _hudThemeFlow.value = scheme
     }
 
@@ -212,6 +225,51 @@ class JarvisPreferences(context: Context) {
         _personalityVibeFlow.value = vibe
     }
 
+    fun getActivePersona(): AssistantPersona {
+        val saved = prefs.getString(KEY_ACTIVE_PERSONA, AssistantPersona.JARVIS.name)
+        return AssistantPersona.entries.firstOrNull { it.name == saved } ?: AssistantPersona.JARVIS
+    }
+
+    fun setActivePersona(persona: AssistantPersona) {
+        val current = getActivePersona()
+        if (current == persona) return
+        val edit = prefs.edit()
+        if (persona == AssistantPersona.MAYA) {
+            val currentVoice = getVoice()
+            val currentTheme = getHudTheme()
+            edit.putString(KEY_JARVIS_VOICE, currentVoice)
+            if (currentTheme != HudColorScheme.MAYA_ROSE) {
+                edit.putString(KEY_JARVIS_HUD_THEME, currentTheme.name)
+            }
+            val mayaVoice = prefs.getString(KEY_MAYA_VOICE, AssistantPersona.MAYA.defaultVoice)
+                ?.takeIf { it in JarvisConstants.ALL_VOICES }
+                ?: AssistantPersona.MAYA.defaultVoice
+            edit.putString(KEY_ACTIVE_PERSONA, persona.name)
+            edit.putString(KEY_VOICE, mayaVoice)
+            edit.putString(KEY_HUD_THEME, HudColorScheme.MAYA_ROSE.name)
+            edit.apply()
+            _activePersonaFlow.value = persona
+            _voiceFlow.value = mayaVoice
+            _hudThemeFlow.value = HudColorScheme.MAYA_ROSE
+        } else {
+            edit.putString(KEY_MAYA_VOICE, getVoice())
+            val restoredVoice = prefs.getString(KEY_JARVIS_VOICE, JarvisConstants.DEFAULT_VOICE)
+                ?.takeIf { it in JarvisConstants.ALL_VOICES }
+                ?: JarvisConstants.DEFAULT_VOICE
+            val savedThemeName = prefs.getString(KEY_JARVIS_HUD_THEME, HudColorScheme.STARK_CYAN.name)
+            val restoredTheme = HudColorScheme.entries.firstOrNull {
+                it.name == savedThemeName && it != HudColorScheme.MAYA_ROSE
+            } ?: HudColorScheme.STARK_CYAN
+            edit.putString(KEY_ACTIVE_PERSONA, persona.name)
+            edit.putString(KEY_VOICE, restoredVoice)
+            edit.putString(KEY_HUD_THEME, restoredTheme.name)
+            edit.apply()
+            _activePersonaFlow.value = persona
+            _voiceFlow.value = restoredVoice
+            _hudThemeFlow.value = restoredTheme
+        }
+    }
+
     fun hasShownBatteryPrompt(): Boolean = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
 
     fun markBatteryPromptShown() {
@@ -249,6 +307,10 @@ class JarvisPreferences(context: Context) {
         private const val KEY_AFFECTIVE_DIALOG = "affective_dialog_enabled"
         private const val KEY_VOICE_ACCENT = "voice_accent"
         private const val KEY_PERSONALITY_VIBE = "personality_vibe"
+        private const val KEY_ACTIVE_PERSONA = "active_persona"
+        private const val KEY_MAYA_VOICE = "maya_voice"
+        private const val KEY_JARVIS_VOICE = "jarvis_voice"
+        private const val KEY_JARVIS_HUD_THEME = "jarvis_hud_theme"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.jarvis.assistant.data.AssistantPersona
 import com.jarvis.assistant.data.JarvisConstants
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.data.SystemRpgEngine
@@ -36,7 +37,8 @@ class ToolDispatcher(
     private val onConveneCouncil: (topic: String) -> Unit = {},
     private val systemRpg: SystemRpgEngine? = null,
     private val onSkydiveProgress: (step: Int, maxSteps: Int, thought: String) -> Unit = { _, _, _ -> },
-    private val onSkydiveEnded: () -> Unit = {}
+    private val onSkydiveEnded: () -> Unit = {},
+    private val onSwitchPersona: (AssistantPersona) -> Unit = {}
 ) {
 
     data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
@@ -251,6 +253,7 @@ class ToolDispatcher(
                 name = args.str("name"),
                 userConfirmed = args.bool("user_confirmed", false)
             )
+            "switch_persona" -> handleSwitchPersona(args.str("persona"))
             "set_voice" -> handleSetVoice(args.str("name"))
             "save_memory" -> handleSaveMemory(
                 category = args.str("category", "fact"),
@@ -268,6 +271,20 @@ class ToolDispatcher(
                 }
             }
             else -> fail("unknown_tool", "Unknown tool: $name")
+        }
+    }
+
+    private fun handleSwitchPersona(rawPersona: String): JsonObject {
+        val target = when (rawPersona.trim().lowercase()) {
+            "maya", "gf", "girlfriend" -> AssistantPersona.MAYA
+            "jarvis" -> AssistantPersona.JARVIS
+            else -> return fail("invalid_persona", "Choose either 'jarvis' or 'maya'.")
+        }
+        onSwitchPersona(target)
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("status", "switching")
+            addProperty("persona", target.displayName)
         }
     }
 

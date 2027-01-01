@@ -4,7 +4,17 @@ enum class HudColorScheme(val label: String) {
     STARK_CYAN("Stark Cyan"),
     JARVIS_GOLD("Jarvis Gold"),
     SHADOW_MONARCH("Shadow Monarch"),
-    MARK_85_CRIMSON("Mark 85 Crimson")
+    MARK_85_CRIMSON("Mark 85 Crimson"),
+    MAYA_ROSE("Maya Rose")
+}
+
+enum class AssistantPersona(
+    val displayName: String,
+    val headerTag: String,
+    val defaultVoice: String
+) {
+    JARVIS("Jarvis", "JARVIS", "Orus"),
+    MAYA("Maya", "MAYA", "Aoede")
 }
 
 enum class InputMode(val label: String) {

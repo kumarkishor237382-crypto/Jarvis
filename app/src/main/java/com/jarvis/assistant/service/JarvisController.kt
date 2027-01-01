@@ -9,6 +9,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.data.AssistantPersona
 import com.jarvis.assistant.data.DiagnosticLog
 import com.jarvis.assistant.data.InputMode
 import com.jarvis.assistant.data.JarvisPreferences
@@ -123,6 +124,9 @@ class JarvisController private constructor(context: Context) {
         },
         onSkydiveEnded = {
             skydivePillOverlay.hide()
+        },
+        onSwitchPersona = { target ->
+            switchPersona(target, reconnectIfActive = true, fromVoiceTool = true)
         }
     )
 
@@ -221,6 +225,46 @@ class JarvisController private constructor(context: Context) {
         skydivePillOverlay.destroy()
         councilOverlay.destroy()
         systemHudOverlay.destroy()
+    }
+
+    fun togglePersona() {
+        val next = if (prefs.getActivePersona() == AssistantPersona.JARVIS) {
+            AssistantPersona.MAYA
+        } else {
+            AssistantPersona.JARVIS
+        }
+        switchPersona(next, reconnectIfActive = true, fromVoiceTool = false)
+    }
+
+    fun switchPersona(
+        persona: AssistantPersona,
+        reconnectIfActive: Boolean = true,
+        fromVoiceTool: Boolean = false
+    ) {
+        if (prefs.getActivePersona() == persona) return
+        val wasActive = activeSession != null
+        prefs.setActivePersona(persona)
+        appendTranscript(
+            TranscriptSpeaker.JARVIS,
+            if (persona == AssistantPersona.MAYA) {
+                "Hey! Maya online — bolo kya chal raha hai?"
+            } else {
+                "Jarvis back online."
+            },
+            isNewTurn = true
+        )
+        if (wasActive && reconnectIfActive) {
+            scope.launch {
+                if (fromVoiceTool) {
+                    delay(450L)
+                }
+                val old = activeSession
+                activeSession = null
+                old?.stop()
+                delay(180L)
+                startLiveSessionInternal()
+            }
+        }
     }
 
     fun startCouncil(topic: String = "") {

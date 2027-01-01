@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.data.AssistantPersona
 import com.jarvis.assistant.data.HudColorScheme
 import com.jarvis.assistant.data.InputMode
 import com.jarvis.assistant.data.SystemStats
@@ -104,6 +105,7 @@ fun HomeScreen(
     selectedModel: String,
     wakeWordEnabled: Boolean,
     hudScheme: HudColorScheme,
+    activePersona: AssistantPersona = AssistantPersona.JARVIS,
     transientError: String?,
     toolStatus: String? = null,
     inputMode: InputMode = InputMode.VOICE,
@@ -114,6 +116,7 @@ fun HomeScreen(
     systemStats: SystemStats = SystemStats(),
     transcript: List<TranscriptEntry> = emptyList(),
     onOrbTap: () -> Unit,
+    onTogglePersona: () -> Unit = {},
     onToggleHudTheme: () -> Unit,
     onToggleInputMode: () -> Unit = {},
     onToggleSilentOutput: () -> Unit = {},
@@ -216,12 +219,14 @@ fun HomeScreen(
         ) {
             // 1. Top Notched HUD Header
             NotchedHudHeader(
+                personaTag = activePersona.headerTag,
                 statusWord = headerStatusWord,
                 statusAccent = stateAccent,
                 batteryPct = batteryPct,
                 networkConnected = isOnline,
                 isLive = isLiveConnected,
                 liveDotColor = palette.liveDot,
+                onBrandTap = onTogglePersona,
                 onLongPress = {
                     debugVisible = !debugVisible
                     if (!debugVisible) debugState = null
@@ -291,6 +296,7 @@ fun HomeScreen(
                     !hasApiKey && debugState == null -> "Add your API key in Settings."
                     effectiveState == OrbState.THINKING && !toolStatus.isNullOrBlank() -> toolStatus
                     liveScreenWatch -> "Live screen vision active."
+                    activePersona == AssistantPersona.MAYA -> "Maya is online — tap to talk."
                     else -> "Jarvis is now online."
                 },
                 inputMode = inputMode,
@@ -388,12 +394,14 @@ private fun TacticalDotGridBackground(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NotchedHudHeader(
+    personaTag: String,
     statusWord: String,
     statusAccent: Color,
     batteryPct: Int,
     networkConnected: Boolean,
     isLive: Boolean,
     liveDotColor: Color,
+    onBrandTap: () -> Unit,
     onLongPress: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
@@ -446,8 +454,15 @@ private fun NotchedHudHeader(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Pulsing dot + JARVIS // STATUS
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Left: Pulsing dot + PERSONA // STATUS (tap to switch Jarvis <-> Maya)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onBrandTap
+                )
+            ) {
                 Box(
                     modifier = Modifier
                         .size(8.dp)
@@ -458,7 +473,7 @@ private fun NotchedHudHeader(
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(color = palette.primary, fontWeight = FontWeight.Bold)) {
-                            append("JARVIS // ")
+                            append("$personaTag // ")
                         }
                         withStyle(SpanStyle(color = statusAccent, fontWeight = FontWeight.Bold)) {
                             append(statusWord)

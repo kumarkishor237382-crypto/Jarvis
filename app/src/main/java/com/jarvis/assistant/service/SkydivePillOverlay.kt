@@ -170,6 +170,7 @@ class SkydivePillOverlay(
                 HudColorScheme.JARVIS_GOLD -> COLOR_GOLD
                 HudColorScheme.SHADOW_MONARCH -> COLOR_VIOLET
                 HudColorScheme.MARK_85_CRIMSON -> COLOR_CRIMSON
+                HudColorScheme.MAYA_ROSE -> COLOR_ROSE
                 HudColorScheme.STARK_CYAN -> COLOR_CYAN
             }
 
@@ -253,6 +254,7 @@ class SkydivePillOverlay(
         private val COLOR_GOLD = Color.parseColor("#FFB800")
         private val COLOR_VIOLET = Color.parseColor("#9D4EDD")
         private val COLOR_CRIMSON = Color.parseColor("#FF2A4B")
+        private val COLOR_ROSE = Color.parseColor("#FF4DA6")
         private val COLOR_STOP_BG = Color.parseColor("#D9B81833")
     }
 }

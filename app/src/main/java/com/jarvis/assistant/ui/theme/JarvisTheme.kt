@@ -110,6 +110,42 @@ val Mark85CrimsonPalette = JarvisPalette(
     isDark = true
 )
 
+val MayaRosePalette = JarvisPalette(
+    scheme = HudColorScheme.MAYA_ROSE,
+    background = Color(0xFF0A0308),
+    surface = Color(0xC7180814),
+    primary = Color(0xFFFFF1F6),
+    secondary = Color(0xFFD8A8C0),
+    divider = Color(0x38FF4DA6),
+    gridBorder = Color(0x52FF4DA6),
+    accentCyan = Color(0xFFFF4DA6),
+    accentBlue = Color(0xFFC026D3),
+    highlight = Color(0xFFFFD6EB),
+    accentIndigo = Color(0xFF200A1B),
+    accentGold = Color(0xFFFF9EC7),
+    accentAlert = Color(0xFFFF3B5C),
+    liveDot = Color(0xFF00FF88),
+    isDark = true
+)
+
+val LightMayaRosePalette = JarvisPalette(
+    scheme = HudColorScheme.MAYA_ROSE,
+    background = Color(0xFFFFF5F9),
+    surface = Color(0xE6FFFFFF),
+    primary = Color(0xFF2B0B1E),
+    secondary = Color(0xFF7E4968),
+    divider = Color(0x40D91E7F),
+    gridBorder = Color(0x52D91E7F),
+    accentCyan = Color(0xFFD91E7F),
+    accentBlue = Color(0xFF9333EA),
+    highlight = Color(0xFFF472B6),
+    accentIndigo = Color(0xFFFCE7F3),
+    accentGold = Color(0xFFBE185D),
+    accentAlert = Color(0xFFD92647),
+    liveDot = Color(0xFF00A859),
+    isDark = false
+)
+
 val LightStarkCyanPalette = JarvisPalette(
     scheme = HudColorScheme.STARK_CYAN,
     background = Color(0xFFF4F8FC),
@@ -188,8 +224,10 @@ fun JarvisTheme(
         isDark && hudScheme == HudColorScheme.JARVIS_GOLD -> JarvisGoldPalette
         isDark && hudScheme == HudColorScheme.SHADOW_MONARCH -> ShadowMonarchPalette
         isDark && hudScheme == HudColorScheme.MARK_85_CRIMSON -> Mark85CrimsonPalette
+        isDark && hudScheme == HudColorScheme.MAYA_ROSE -> MayaRosePalette
         isDark -> StarkCyanPalette
         hudScheme == HudColorScheme.JARVIS_GOLD -> LightJarvisGoldPalette
+        hudScheme == HudColorScheme.MAYA_ROSE -> LightMayaRosePalette
         else -> LightStarkCyanPalette
     }
     val view = LocalView.current

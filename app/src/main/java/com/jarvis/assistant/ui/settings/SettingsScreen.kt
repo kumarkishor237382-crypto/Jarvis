@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jarvis.assistant.data.AssistantPersona
 import com.jarvis.assistant.data.DiagnosticEntry
 import com.jarvis.assistant.data.DiagnosticLog
 import com.jarvis.assistant.data.HudColorScheme
@@ -61,6 +62,7 @@ import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 @Composable
 fun SettingsScreen(
     maskedApiKey: String,
+    activePersona: AssistantPersona = AssistantPersona.JARVIS,
     selectedModel: String,
     selectedVoice: String,
     voiceAccent: VoiceAccent,
@@ -77,6 +79,7 @@ fun SettingsScreen(
     isDarkTheme: Boolean,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
+    onTogglePersona: () -> Unit = {},
     onCycleModel: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onCycleAccent: () -> Unit,
@@ -156,6 +159,15 @@ fun SettingsScreen(
                     value = maskedApiKey,
                     valueColor = if (maskedApiKey == "not set") palette.accentGold else palette.secondary,
                     onClick = onOpenApiKey
+                )
+                HairlineDivider()
+
+                // Row 1b - AI persona switcher (Jarvis / Maya)
+                SettingsActionRow(
+                    label = "AI Persona",
+                    value = activePersona.displayName,
+                    valueColor = palette.accentCyan,
+                    onClick = onTogglePersona
                 )
                 HairlineDivider()
 

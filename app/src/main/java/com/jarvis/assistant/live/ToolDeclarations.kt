@@ -305,6 +305,17 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "switch_persona",
+                    "Switch the active AI persona between Jarvis (assistant) and Maya (sweet, caring virtual girlfriend companion). Changes voice, theme, and personality live.",
+                    props = mapOf(
+                        "persona" to prop("string", "Target AI persona", listOf("jarvis", "maya"))
+                    ),
+                    required = listOf("persona")
+                )
+            )
+
+            add(
+                decl(
                     "set_voice",
                     "Switch Jarvis's voice to one of the 8 built-in voices.",
                     props = mapOf(

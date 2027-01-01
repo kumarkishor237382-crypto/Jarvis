@@ -312,13 +312,15 @@ class LiveVoiceSession(
         val selectedModel = prefs.getModel()
         val selectedAccent = prefs.getVoiceAccent()
         val selectedVibe = prefs.getPersonalityVibe()
+        val activePersona = prefs.getActivePersona()
         val prompt = PromptBuilder.build(
             userName = prefs.getUserName(),
             language = prefs.getLanguage(),
             voiceName = selectedVoice,
             memories = memoryRepository.getCachedTopMemories(),
             vibe = selectedVibe,
-            accent = selectedAccent
+            accent = selectedAccent,
+            assistantPersona = activePersona
         )
 
         newClient.connect(

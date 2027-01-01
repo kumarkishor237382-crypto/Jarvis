@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
             val hudScheme by controller.prefs.hudThemeFlow.collectAsState()
+            val activePersona by controller.prefs.activePersonaFlow.collectAsState()
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
             val hasApiKey by controller.prefs.hasApiKeyFlow.collectAsState()
@@ -142,6 +143,7 @@ class MainActivity : ComponentActivity() {
                                 selectedModel = selectedModel,
                                 wakeWordEnabled = wakeWordEnabled,
                                 hudScheme = hudScheme,
+                                activePersona = activePersona,
                                 transientError = transientError,
                                 toolStatus = hudToolStatus,
                                 inputMode = inputMode,
@@ -152,6 +154,7 @@ class MainActivity : ComponentActivity() {
                                 systemStats = systemStats,
                                 transcript = transcript,
                                 onOrbTap = { controller.toggleManualSession() },
+                                onTogglePersona = { controller.togglePersona() },
                                 onToggleHudTheme = {
                                     val all = HudColorScheme.entries
                                     val nextIdx = (all.indexOf(hudScheme) + 1) % all.size
@@ -178,6 +181,7 @@ class MainActivity : ComponentActivity() {
 
                             Route.SETTINGS -> SettingsScreen(
                                 maskedApiKey = maskedKey,
+                                activePersona = activePersona,
                                 selectedModel = selectedModel,
                                 selectedVoice = selectedVoice,
                                 voiceAccent = voiceAccent,
@@ -194,6 +198,7 @@ class MainActivity : ComponentActivity() {
                                 isDarkTheme = isDark,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
+                                onTogglePersona = { controller.togglePersona() },
                                 onCycleModel = {
                                     val models = JarvisConstants.LIVE_MODELS
                                     val nextIdx = (models.indexOf(selectedModel) + 1) % models.size
